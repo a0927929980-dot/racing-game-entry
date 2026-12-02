@@ -1,0 +1,227 @@
+export const TAU = Math.PI * 2;
+
+export function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
+
+export function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+export function smoothstep(edge0, edge1, x) {
+  if (edge1 === edge0) {
+    return x < edge0 ? 0 : 1;
+  }
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function vec2(x = 0, y = 0) {
+  return { x, y };
+}
+
+export function add(a, b) {
+  return { x: a.x + b.x, y: a.y + b.y };
+}
+
+export function sub(a, b) {
+  return { x: a.x - b.x, y: a.y - b.y };
+}
+
+export function scale(v, s) {
+  return { x: v.x * s, y: v.y * s };
+}
+
+export function dot(a, b) {
+  return a.x * b.x + a.y * b.y;
+}
+
+export function cross(a, b) {
+  return a.x * b.y - a.y * b.x;
+}
+
+export function lenSq(v) {
+  return v.x * v.x + v.y * v.y;
+}
+
+export function len(v) {
+  return Math.hypot(v.x, v.y);
+}
+
+export function norm(v) {
+  const l = Math.hypot(v.x, v.y);
+  return l > 1e-9 ? { x: v.x / l, y: v.y / l } : { x: 0, y: 0 };
+}
+
+export function distSq(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return dx * dx + dy * dy;
+}
+
+export function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+export function wrapAngle(a) {
+  let x = (((a + Math.PI) % TAU) + TAU) % TAU - Math.PI;
+  if (x <= -Math.PI) x = Math.PI;
+  return x === 0 ? 0 : x;
+}
+
+export function angleDiff(from, to) {
+  return wrapAngle(to - from);
+}
+
+export function lerpAngle(from, to, t) {
+  return wrapAngle(from + angleDiff(from, to) * t);
+}
+
+export function catmullRomPoint(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return {
+    x: 0.5 * (
+      2 * p1.x +
+      (-p0.x + p2.x) * t +
+      (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+      (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3
+    ),
+    y: 0.5 * (
+      2 * p1.y +
+      (-p0.y + p2.y) * t +
+      (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+      (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3
+    ),
+  };
+}
+
+export function catmullRomTangent(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  return {
+    x: 0.5 * (
+      (-p0.x + p2.x) +
+      2 * (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t +
+      3 * (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t2
+    ),
+    y: 0.5 * (
+      (-p0.y + p2.y) +
+      2 * (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t +
+      3 * (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t2
+    ),
+  };
+}
+
+export function sampleClosedSpline(controlPoints, samplesPerSegment = 32) {
+  if (!Array.isArray(controlPoints) || controlPoints.length < 3) {
+    throw new RangeError('sampleClosedSpline requires at least 3 control points');
+  }
+  const m = controlPoints.length;
+  const steps = Math.max(1, Math.floor(samplesPerSegment));
+  const out = [];
+  let s = 0;
+
+  for (let i = 0; i < m; i++) {
+    const p0 = controlPoints[(i - 1 + m) % m];
+    const p1 = controlPoints[i];
+    const p2 = controlPoints[(i + 1) % m];
+    const p3 = controlPoints[(i + 2) % m];
+
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps;
+      const pt = catmullRomPoint(p0, p1, p2, p3, t);
+      const tan = norm(catmullRomTangent(p0, p1, p2, p3, t));
+      if (out.length > 0) {
+        s += dist(out[out.length - 1], pt);
+      }
+      out.push({
+        x: pt.x,
+        y: pt.y,
+        tx: tan.x,
+        ty: tan.y,
+        s,
+      });
+    }
+  }
+  return out;
+}
+
+function orient2d(p, q, r) {
+  return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+}
+
+function onSegment(p, q, r, eps) {
+  return (
+    q.x <= Math.max(p.x, r.x) + eps &&
+    q.x >= Math.min(p.x, r.x) - eps &&
+    q.y <= Math.max(p.y, r.y) + eps &&
+    q.y >= Math.min(p.y, r.y) - eps
+  );
+}
+
+export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
+  if (
+    Math.max(a1.x, a2.x) + eps < Math.min(b1.x, b2.x) ||
+    Math.max(b1.x, b2.x) + eps < Math.min(a1.x, a2.x) ||
+    Math.max(a1.y, a2.y) + eps < Math.min(b1.y, b2.y) ||
+    Math.max(b1.y, b2.y) + eps < Math.min(a1.y, a2.y)
+  ) {
+    return false;
+  }
+
+  const o1 = orient2d(a1, a2, b1);
+  const o2 = orient2d(a1, a2, b2);
+  const o3 = orient2d(b1, b2, a1);
+  const o4 = orient2d(b1, b2, a2);
+
+  if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+      ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) {
+    return true;
+  }
+
+  if (Math.abs(o1) <= eps && onSegment(a1, b1, a2, eps)) return true;
+  if (Math.abs(o2) <= eps && onSegment(a1, b2, a2, eps)) return true;
+  if (Math.abs(o3) <= eps && onSegment(b1, a1, b2, eps)) return true;
+  if (Math.abs(o4) <= eps && onSegment(b1, a2, b2, eps)) return true;
+
+  return false;
+}
+
+export function polylineSelfIntersects(points, closed = true, eps = 1e-9) {
+  const n = points.length;
+  const segCount = closed ? n : n - 1;
+  if (segCount < 3) return false;
+
+  for (let i = 0; i < segCount; i++) {
+    const a1 = points[i];
+    const a2 = points[(i + 1) % n];
+    for (let j = i + 2; j < segCount; j++) {
+      if (closed && i === 0 && j === segCount - 1) continue;
+      const b1 = points[j];
+      const b2 = points[(j + 1) % n];
+      if (segmentsIntersect(a1, a2, b1, b2, eps)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function polylinesIntersect(ptsA, ptsB, closedA = true, closedB = true, eps = 1e-9) {
+  const countA = closedA ? ptsA.length : ptsA.length - 1;
+  const countB = closedB ? ptsB.length : ptsB.length - 1;
+  if (countA <= 0 || countB <= 0) return false;
+
+  for (let i = 0; i < countA; i++) {
+    const a1 = ptsA[i];
+    const a2 = ptsA[(i + 1) % ptsA.length];
+    for (let j = 0; j < countB; j++) {
+      const b1 = ptsB[j];
+      const b2 = ptsB[(j + 1) % ptsB.length];
+      if (segmentsIntersect(a1, a2, b1, b2, eps)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
