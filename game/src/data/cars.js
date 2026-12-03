@@ -215,9 +215,11 @@ export const CARS = Object.freeze([
 ]);
 
 export const CAR_BY_ID = Object.freeze(
-  Object.fromEntries(CARS.map((car) => [car.id, car])),
+  Object.assign(Object.create(null), Object.fromEntries(CARS.map((car) => [car.id, car]))),
 );
 
 export function getCarDef(carId) {
-  return CAR_BY_ID[carId] ?? CAR_BY_ID[DEFAULT_CAR_ID];
+  return typeof carId === 'string' && Object.hasOwn(CAR_BY_ID, carId)
+    ? CAR_BY_ID[carId]
+    : CAR_BY_ID[DEFAULT_CAR_ID];
 }

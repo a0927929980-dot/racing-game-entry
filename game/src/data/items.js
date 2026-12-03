@@ -154,11 +154,13 @@ export const ITEMS = Object.freeze([
 export const ITEM_IDS = Object.freeze(ITEMS.map((item) => item.id));
 
 export const ITEM_BY_ID = Object.freeze(
-  Object.fromEntries(ITEMS.map((item) => [item.id, item])),
+  Object.assign(Object.create(null), Object.fromEntries(ITEMS.map((item) => [item.id, item]))),
 );
 
 export function getItemDef(itemId) {
-  return ITEM_BY_ID[itemId] ?? null;
+  return typeof itemId === 'string' && Object.hasOwn(ITEM_BY_ID, itemId)
+    ? ITEM_BY_ID[itemId]
+    : null;
 }
 
 export function rollItemForRank(rank, totalRacers, rngFloatFn) {
@@ -170,7 +172,8 @@ export function rollItemForRank(rank, totalRacers, rngFloatFn) {
     return ITEMS[idx] ?? ITEMS[0];
   }
 
-  const rankIdx = Math.min(5, Math.max(0, Math.round(rank) - 1));
+  const safeRank = Number.isFinite(rank) ? rank : 1;
+  const rankIdx = Math.min(5, Math.max(0, Math.round(safeRank) - 1));
   let totalWeight = 0;
   for (let i = 0; i < ITEMS.length; i++) {
     totalWeight += ITEMS[i].rankWeights[rankIdx];

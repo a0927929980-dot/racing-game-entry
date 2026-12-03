@@ -165,9 +165,11 @@ export const TRACKS = Object.freeze([
 ]);
 
 export const TRACKS_BY_ID = Object.freeze(
-  Object.fromEntries(TRACKS.map((track) => [track.id, track])),
+  Object.assign(Object.create(null), Object.fromEntries(TRACKS.map((track) => [track.id, track]))),
 );
 
 export function getTrackDef(trackId) {
-  return TRACKS_BY_ID[trackId] ?? TRACKS[0];
+  return typeof trackId === 'string' && Object.hasOwn(TRACKS_BY_ID, trackId)
+    ? TRACKS_BY_ID[trackId]
+    : TRACKS[0];
 }

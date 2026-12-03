@@ -199,7 +199,47 @@ test('Suite 1 — Track Spline Geometry (tracks.js & sim/trackModel.js)', () => 
       [projOff.onTrack, projOff.onCurb, projOff.offTrack],
       [false, false, true],
     );
+
+    // Regression: sampleAtS finite guards
+    const nanPt = model.sampleAtS(NaN, NaN);
+    assert.ok(Number.isFinite(nanPt.x) && Number.isFinite(nanPt.y) && Number.isFinite(nanPt.angle));
+    const infPt = model.sampleAtS(Infinity, -Infinity);
+    assert.ok(Number.isFinite(infPt.x) && Number.isFinite(infPt.y));
+
+    // Regression: stale (delta = +-40) and out-of-range/invalid hintIdx must trigger global scan
+    for (let i = 0; i < model.points.length; i += 4) {
+      const pt = model.points[i];
+      for (const badHint of [-50, -1, 400, 999, NaN, 1.5, '10', i + 40, i - 40]) {
+        const proj = model.project(pt.x, pt.y, badHint);
+        const rawDiff = Math.abs(proj.s - pt.s);
+        const circErr = Math.min(rawDiff, model.totalLength - rawDiff);
+        assert.ok(circErr < 1.0, `${trackDef.id} i=${i} hint=${badHint} sErr=${circErr}`);
+        assert.ok(Math.abs(proj.d) < 1.0, `${trackDef.id} i=${i} hint=${badHint} d=${proj.d}`);
+        assert.equal(proj.onTrack, true);
+      }
+    }
+
+    // Regression: extreme inner-curb Newton refinement (< 1 px residual even at tightest hairpin)
+    for (let i = 0; i < model.points.length; i += 2) {
+      const pt = model.points[i];
+      for (const d of [-halfOuter, halfOuter]) {
+        const pos = model.sampleAtS(pt.s, d);
+        const proj = model.project(pos.x, pos.y, i);
+        const rawDiff = Math.abs(proj.s - pt.s);
+        const circErr = Math.min(rawDiff, model.totalLength - rawDiff);
+        assert.ok(circErr < 1.0, `${trackDef.id} extreme curb i=${i} d=${d} sErr=${circErr}`);
+        assert.ok(Math.abs(proj.d - d) < 0.2, `${trackDef.id} extreme curb i=${i} d=${d} dErr=${Math.abs(proj.d - d)}`);
+      }
+    }
   }
+
+  // Regression: rainy_mountain switchback cross-leg hintIdx must not lock onto wrong leg
+  const rainyModel = createTrackModel(getTrackDef('rainy_mountain'));
+  const switchPt = rainyModel.sampleAtS(152 * rainyModel.ds, 0);
+  const switchProj = rainyModel.project(switchPt.x, switchPt.y, 275);
+  assert.ok(Math.abs(switchProj.s - 152 * rainyModel.ds) < 1.0);
+  assert.ok(Math.abs(switchProj.d) < 1.0);
+  assert.equal(switchProj.onTrack, true);
 });
 
 test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', () => {
@@ -274,18 +314,68 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   assert.equal(quotaStore.setJson('x', { saved: 42 }), true);
   assert.deepEqual(quotaStore.getJson('x'), { saved: 42 });
 
+  // Regression: throwing getItem + throwing setItem still reads from in-memory fallback
+  const securityBacking = {
+    getItem: () => { throw new Error('SecurityError'); },
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => { throw new Error('SecurityError'); },
+  };
+  const secStore = createStorage('test_sec_', securityBacking);
+  assert.equal(secStore.setJson('k', { nested: { x: 42 } }), true);
+  assert.deepEqual(secStore.getJson('k', null), { nested: { x: 42 } });
+
+  // Regression: QuotaExceededError on setItem while backing.getItem still holds stale v1
+  let backingVal = JSON.stringify({ v: 1 });
+  const staleBacking = {
+    getItem: () => backingVal,
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => { throw new Error('SecurityError'); },
+  };
+  const staleStore = createStorage('test_stale_', staleBacking);
+  assert.deepEqual(staleStore.getJson('k'), { v: 1 });
+  assert.equal(staleStore.setJson('k', { v: 2 }), true);
+  assert.deepEqual(staleStore.getJson('k'), { v: 2 });
+  staleStore.remove('k');
+  assert.equal(staleStore.getJson('k', null), null);
+
+  // Regression: sanitizeProfile prototype-key safety & schema parity with createDefaultProfile()
   const sanitized = sanitizeProfile({
     credits: -999,
     upgrades: { engine: 99, turbo: -2, tires: 3.8, nitro: 'bad' },
-    bestLaps: { night_city: 42100, bad: -5 },
+    bestLaps: JSON.parse('{"night_city":42100,"bad":-5,"__proto__":500,"constructor":500,"toString":500,"valueOf":500,"hasOwnProperty":500}'),
+    totalDriftScore: -250,
+    racesCompleted: 4.9,
+    selectedTrackId: 'toString',
+    selectedCarId: 'constructor',
     selectedMode: 'invalid_mode',
+    selectedWeather: 'storm',
     muted: 'nope',
   });
   assert.equal(sanitized.credits, 0);
   assert.deepEqual(sanitized.upgrades, { engine: 5, turbo: 0, tires: 3, nitro: 0 });
   assert.deepEqual(sanitized.bestLaps, { night_city: 42100 });
+  assert.equal(Object.hasOwn(sanitized.bestLaps, 'toString'), false);
+  assert.equal(Object.hasOwn(sanitized.bestLaps, 'constructor'), false);
+  assert.equal(sanitized.totalDriftScore, 0);
+  assert.equal(sanitized.racesCompleted, 4);
+  assert.equal(sanitized.selectedTrackId, DEFAULT_PROFILE.selectedTrackId);
+  assert.equal(sanitized.selectedCarId, DEFAULT_PROFILE.selectedCarId);
   assert.equal(sanitized.selectedMode, DEFAULT_PROFILE.selectedMode);
+  assert.equal(sanitized.selectedWeather, 'night');
   assert.equal(sanitized.muted, false);
+
+  assert.deepEqual(createDefaultProfile(), DEFAULT_PROFILE);
+  const roundTripStore = createStorage('test_roundtrip_', null);
+  const customProf = {
+    ...createDefaultProfile(),
+    totalDriftScore: 12345,
+    racesCompleted: 7,
+    selectedWeather: 'rain',
+    muted: true,
+  };
+  const savedProf = roundTripStore.saveProfile(customProf);
+  assert.deepEqual(savedProf, customProf);
+  assert.deepEqual(roundTripStore.loadProfile(), customProf);
 
   const loaded = loadProfile();
   assert.equal(loaded.credits, DEFAULT_PROFILE.credits);
@@ -404,6 +494,38 @@ test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {
   const buyMax = purchaseUpgrade(maxProf, 'engine');
   assert.equal(buyMax.ok, false);
   assert.equal(buyMax.reason, 'max_level');
+
+  // Regression: Prototype-key safety across all 4 lookup maps & finite rank guard
+  assert.equal(Object.getPrototypeOf(CAR_BY_ID), null);
+  assert.equal(Object.getPrototypeOf(ITEM_BY_ID), null);
+  assert.equal(Object.getPrototypeOf(TRACKS_BY_ID), null);
+  assert.equal(Object.getPrototypeOf(UPGRADE_BY_ID), null);
+
+  for (const protoKey of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
+    assert.equal(CAR_BY_ID[protoKey], undefined);
+    assert.equal(ITEM_BY_ID[protoKey], undefined);
+    assert.equal(TRACKS_BY_ID[protoKey], undefined);
+    assert.equal(UPGRADE_BY_ID[protoKey], undefined);
+
+    assert.equal(getCarDef(protoKey).id, DEFAULT_CAR_ID);
+    assert.equal(getItemDef(protoKey), null);
+    assert.equal(getTrackDef(protoKey).id, 'night_city');
+    assert.equal(getUpgradeCost(protoKey, 0), null);
+
+    const badBuy = purchaseUpgrade({ ...prof, credits: 500 }, protoKey);
+    assert.equal(badBuy.ok, false);
+    assert.equal(badBuy.reason, 'invalid_track');
+    assert.equal(badBuy.profile.credits, 500);
+
+    const eff = getEffectiveCarStats(protoKey, {});
+    assert.equal(eff.carId, DEFAULT_CAR_ID);
+    assert.ok(Number.isFinite(eff.physics.maxSpeed));
+  }
+
+  for (const badRank of [NaN, Infinity, -Infinity, undefined, null]) {
+    const rolled = rollItemForRank(badRank, 6, () => 0.5);
+    assert.ok(ITEM_IDS.includes(rolled.id));
+  }
 });
 
 test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts Determinism', () => {

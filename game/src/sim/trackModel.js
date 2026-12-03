@@ -88,6 +88,8 @@ export function createTrackModel(trackDef, lutCount = 400) {
   };
 
   function sampleAtS(s, d = 0) {
+    if (!Number.isFinite(s)) s = 0;
+    if (!Number.isFinite(d)) d = 0;
     const ws = ((s % totalLength) + totalLength) % totalLength;
     const fIdx = ws / ds;
     const i0 = Math.floor(fIdx) % lutCount;
@@ -120,6 +122,7 @@ export function createTrackModel(trackDef, lutCount = 400) {
 
   function scanSegments(x, y, startOffset, count) {
     let bestSeg = 0;
+    let bestLocalOffset = 0;
     let bestT = 0;
     let bestPx = points[0].x;
     let bestPy = points[0].y;
@@ -143,21 +146,27 @@ export function createTrackModel(trackDef, lutCount = 400) {
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
         bestSeg = seg;
+        bestLocalOffset = k;
         bestT = t;
         bestPx = px;
         bestPy = py;
       }
     }
 
-    return { bestSeg, bestT, bestPx, bestPy, bestDistSq };
+    return { bestSeg, bestLocalOffset, bestT, bestPx, bestPy, bestDistSq };
   }
 
   function project(x, y, hintIdx = null) {
-    const fallbackThreshSq = (width * 1.8) * (width * 1.8);
+    const fallbackThreshSq = halfOuter * halfOuter;
     let res;
-    if (Number.isInteger(hintIdx)) {
-      res = scanSegments(x, y, hintIdx - 30, 61);
-      if (res.bestDistSq > fallbackThreshSq) {
+    if (Number.isInteger(hintIdx) && hintIdx >= 0 && hintIdx < lutCount) {
+      const windowCount = 61;
+      res = scanSegments(x, y, hintIdx - 30, windowCount);
+      if (
+        res.bestDistSq > fallbackThreshSq ||
+        res.bestLocalOffset === 0 ||
+        res.bestLocalOffset === windowCount - 1
+      ) {
         res = scanSegments(x, y, 0, lutCount);
       }
     } else {
@@ -181,7 +190,7 @@ export function createTrackModel(trackDef, lutCount = 400) {
     if (Math.abs(d) <= halfW + curbWidth * 1.5) {
       let bestAbsDotT = Infinity;
       let sCand = s;
-      for (let iter = 0; iter < 5; iter++) {
+      for (let iter = 0; iter < 16; iter++) {
         const c = sampleAtS(sCand, 0);
         const dx = x - c.x;
         const dy = y - c.y;
@@ -197,7 +206,7 @@ export function createTrackModel(trackDef, lutCount = 400) {
         tangentAngle = c.angle;
         idx = Math.floor(s / ds) % lutCount;
         if (absDotT < 1e-4) break;
-        const denom = Math.max(0.25, 1 - c.curvature * dCand);
+        const denom = Math.max(0.1, 1 - c.curvature * dCand);
         const step = clamp(dotT / denom, -ds, ds);
         sCand = ((sCand + step) % totalLength + totalLength) % totalLength;
       }

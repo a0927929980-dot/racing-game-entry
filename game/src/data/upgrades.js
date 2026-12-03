@@ -49,7 +49,7 @@ export const UPGRADE_TRACKS = Object.freeze([
 ]);
 
 export const UPGRADE_BY_ID = Object.freeze(
-  Object.fromEntries(UPGRADE_TRACKS.map((track) => [track.id, track])),
+  Object.assign(Object.create(null), Object.fromEntries(UPGRADE_TRACKS.map((track) => [track.id, track]))),
 );
 
 export function clampUpgradeLevel(level) {
@@ -61,7 +61,7 @@ export function clampUpgradeLevel(level) {
 }
 
 export function getUpgradeCost(trackId, currentLevel) {
-  if (!UPGRADE_BY_ID[trackId]) return null;
+  if (typeof trackId !== 'string' || !Object.hasOwn(UPGRADE_BY_ID, trackId)) return null;
   if (!Number.isInteger(currentLevel) || currentLevel < 0 || currentLevel >= MAX_UPGRADE_LEVEL) {
     return null;
   }
@@ -140,12 +140,13 @@ export function createDefaultProfile() {
     selectedCarId: 'apex_gt',
     selectedMode: 'race',
     selectedWeather: 'night',
+    muted: false,
   };
 }
 
 export function purchaseUpgrade(profile, trackId) {
   const safeProfile = profile && typeof profile === 'object' ? profile : createDefaultProfile();
-  if (!UPGRADE_BY_ID[trackId]) {
+  if (typeof trackId !== 'string' || !Object.hasOwn(UPGRADE_BY_ID, trackId)) {
     return { ok: false, reason: 'invalid_track', profile: safeProfile };
   }
 
