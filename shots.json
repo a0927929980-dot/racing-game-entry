@@ -1,5 +1,17 @@
 [
-  { "name": "1-start.jpg", "query": "?shot=start&seed=1" },
-  { "name": "2-play.jpg", "query": "?shot=play&seed=1" },
-  { "name": "3-end.jpg", "query": "?shot=end&seed=1" }
+  {
+    "name": "1-start.jpg",
+    "query": "?shot=start&seed=1",
+    "description": "Setup Hub showing 3 themed tracks (Night City, Desert Offroad, Rainy Mountain), 6 selectable cars with Speed/Accel/Handling stat bars, 3 game modes, and weather toggle."
+  },
+  {
+    "name": "2-play.jpg",
+    "query": "?shot=play&seed=1",
+    "description": "Mid-race 2D top-down action in Race mode (5 AI opponents) with active drift sparks, nitro flame, item boxes, held power-up slot, minimap, and full live HUD."
+  },
+  {
+    "name": "3-end.jpg",
+    "query": "?shot=end&seed=1",
+    "description": "Finish overlay showing 1st-6th rankings, race times, Fastest Lap highlight, drift score, and credit rewards."
+  }
 ]
