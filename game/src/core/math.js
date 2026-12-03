@@ -186,8 +186,8 @@ export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
   const d3 = orient2d(b1, b2, a1) / lenB;
   const d4 = orient2d(b1, b2, a2) / lenB;
 
-  if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
-      ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) {
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+      ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
     return true;
   }
 

@@ -286,6 +286,27 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1e-9, y: 0 }, { x: 0.5e-9, y: 0.5e-9 }, { x: 0.5e-9, y: 1 }), true);
   assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10 + 0.9e-9, y: 10 + 0.9e-9 }, { x: 20, y: 20 }), false);
 
+  // Regression: strict opposite-sign straddling when 0 < |d_i| <= eps (S = 1000 and S = 1e6)
+  const cross1kA1 = { x: 400.38469580460264, y: -916.3471478459765 };
+  const cross1kA2 = { x: -400.38469580460264, y: 916.3471478459765 };
+  const cross1kB1 = { x: 9.16337984374498e-10, y: 4.0038069195764456e-10 };
+  const cross1kB2 = { x: -458.1735739229882, y: -200.19234790230132 };
+  assert.equal(segmentsIntersect(cross1kA1, cross1kA2, cross1kB1, cross1kB2), true);
+  assert.equal(polylineSelfIntersects([cross1kA1, cross1kA2, cross1kB2, cross1kB1], true), true);
+  assert.equal(polylinesIntersect([cross1kA1, cross1kA2], [cross1kB1, cross1kB2], false, false), true);
+
+  const cross1mA1 = { x: 400384.6958046026, y: -916347.1478459765 };
+  const cross1mA2 = { x: -100384.6958046026, y: 291634.7147845976 };
+  const cross1mB1 = { x: 238235.56680154288, y: -525202.6207261963 };
+  const cross1mB2 = { x: -223649.17078557267, y: -716677.1338711117 };
+  assert.equal(segmentsIntersect(cross1mA1, cross1mA2, cross1mB1, cross1mB2), true);
+  assert.equal(polylineSelfIntersects([cross1mA1, cross1mA2, cross1mB2, cross1mB1], true), true);
+  assert.equal(polylinesIntersect([cross1mA1, cross1mA2], [cross1mB1, cross1mB2], false, false), true);
+
+  // Non-finite coordinates return false cleanly
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: Infinity, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }), false);
+  assert.equal(segmentsIntersect({ x: NaN, y: 0 }, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }), false);
+
   // RNG
   assert.equal(normalizeSeed('race-seed'), normalizeSeed('race-seed'));
   const r1 = createRng(12345);
