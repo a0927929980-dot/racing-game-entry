@@ -159,7 +159,31 @@ function pointToSegmentDist(p, a, b) {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
+function pointOnSegmentBox(p, a, b) {
+  return (
+    p.x >= Math.min(a.x, b.x) && p.x <= Math.max(a.x, b.x) &&
+    p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y)
+  );
+}
+
+function pointNearSegment(p, a, b, eps) {
+  if (orient2d(a, b, p) === 0 && pointOnSegmentBox(p, a, b)) {
+    return true;
+  }
+  return pointToSegmentDist(p, a, b) <= eps;
+}
+
 export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
+  if (
+    !Number.isFinite(a1?.x) || !Number.isFinite(a1?.y) ||
+    !Number.isFinite(a2?.x) || !Number.isFinite(a2?.y) ||
+    !Number.isFinite(b1?.x) || !Number.isFinite(b1?.y) ||
+    !Number.isFinite(b2?.x) || !Number.isFinite(b2?.y) ||
+    !Number.isFinite(eps) || eps < 0
+  ) {
+    return false;
+  }
+
   if (
     Math.max(a1.x, a2.x) + eps < Math.min(b1.x, b2.x) ||
     Math.max(b1.x, b2.x) + eps < Math.min(a1.x, a2.x) ||
@@ -174,10 +198,10 @@ export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
 
   if (lenA <= eps || lenB <= eps) {
     return (
-      pointToSegmentDist(a1, b1, b2) <= eps ||
-      pointToSegmentDist(a2, b1, b2) <= eps ||
-      pointToSegmentDist(b1, a1, a2) <= eps ||
-      pointToSegmentDist(b2, a1, a2) <= eps
+      pointNearSegment(a1, b1, b2, eps) ||
+      pointNearSegment(a2, b1, b2, eps) ||
+      pointNearSegment(b1, a1, a2, eps) ||
+      pointNearSegment(b2, a1, a2, eps)
     );
   }
 
@@ -191,10 +215,10 @@ export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
     return true;
   }
 
-  if (Math.abs(d1) <= eps && pointToSegmentDist(b1, a1, a2) <= eps) return true;
-  if (Math.abs(d2) <= eps && pointToSegmentDist(b2, a1, a2) <= eps) return true;
-  if (Math.abs(d3) <= eps && pointToSegmentDist(a1, b1, b2) <= eps) return true;
-  if (Math.abs(d4) <= eps && pointToSegmentDist(a2, b1, b2) <= eps) return true;
+  if (Math.abs(d1) <= eps && pointNearSegment(b1, a1, a2, eps)) return true;
+  if (Math.abs(d2) <= eps && pointNearSegment(b2, a1, a2, eps)) return true;
+  if (Math.abs(d3) <= eps && pointNearSegment(a1, b1, b2, eps)) return true;
+  if (Math.abs(d4) <= eps && pointNearSegment(a2, b1, b2, eps)) return true;
 
   return false;
 }

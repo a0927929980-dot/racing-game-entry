@@ -303,9 +303,52 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   assert.equal(polylineSelfIntersects([cross1mA1, cross1mA2, cross1mB2, cross1mB1], true), true);
   assert.equal(polylinesIntersect([cross1mA1, cross1mA2], [cross1mB1, cross1mB2], false, false), true);
 
-  // Non-finite coordinates return false cleanly
+  // Regression: eps = 0 exact collinear, T-junction, point-on-segment, and zero-length containment
+  assert.equal(segmentsIntersect({ x: 1, y: 1 }, { x: 11, y: 91 }, { x: 8, y: 64 }, { x: 8, y: 74 }, 0), true);
+  assert.equal(segmentsIntersect({ x: 1, y: 1 }, { x: 11, y: 91 }, { x: 8, y: 64 }, { x: 8, y: 64 }, 0), true);
+  assert.equal(segmentsIntersect({ x: 8, y: 64 }, { x: 8, y: 64 }, { x: 1, y: 1 }, { x: 11, y: 91 }, 0), true);
+  assert.equal(
+    polylineSelfIntersects([{ x: 1, y: 1 }, { x: 11, y: 91 }, { x: 20, y: 91 }, { x: 20, y: 64 }, { x: 8, y: 64 }], false, 0),
+    true,
+  );
+  assert.equal(
+    polylineSelfIntersects([{ x: 1, y: 1 }, { x: 11, y: 91 }, { x: 20, y: 91 }, { x: 20, y: 64 }, { x: 8, y: 64 }], true, 0),
+    true,
+  );
+  assert.equal(segmentsIntersect({ x: 2064, y: 336 }, { x: -1161, y: -189 }, { x: 43, y: 7 }, { x: -2107, y: -343 }, 0), true);
+  assert.equal(
+    polylinesIntersect(
+      [{ x: 2064, y: 336 }, { x: -1161, y: -189 }],
+      [{ x: 43, y: 7 }, { x: -2107, y: -343 }],
+      false,
+      false,
+      0,
+    ),
+    true,
+  );
+  assert.equal(segmentsIntersect({ x: 8, y: 64 }, { x: 8, y: 64 }, { x: 8, y: 64 }, { x: 8, y: 64 }, 0), true);
+  assert.equal(segmentsIntersect({ x: 8, y: 64 }, { x: 8, y: 64 }, { x: 8, y: 65 }, { x: 8, y: 65 }, 0), false);
+  assert.equal(segmentsIntersect({ x: 1, y: 1 }, { x: 11, y: 91 }, { x: 18, y: 154 }, { x: 18, y: 164 }, 0), false);
+  assert.equal(segmentsIntersect({ x: 1, y: 1 }, { x: 11, y: 91 }, { x: 8, y: 65 }, { x: 8, y: 74 }, 0), false);
+
+  // Non-finite coordinates (including partial NaN/Infinity endpoints) and invalid eps return false cleanly
   assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: Infinity, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }), false);
   assert.equal(segmentsIntersect({ x: NaN, y: 0 }, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: NaN, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: Infinity, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 5, y: 0 }, { x: NaN, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 5, y: 0 }, { x: Infinity, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: NaN }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: NaN }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0.5, y: 0 }, { x: Infinity, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: Infinity }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: NaN, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: NaN, y: 0 }, { x: 5, y: 0 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: 5, y: Infinity }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }, -1), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }, NaN), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }, Infinity), false);
+  assert.equal(segmentsIntersect(null, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 }), false);
 
   // RNG
   assert.equal(normalizeSeed('race-seed'), normalizeSeed('race-seed'));
