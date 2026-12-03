@@ -92,7 +92,28 @@ export function getUpgradeEffects(upgrades = {}) {
 }
 
 export function getEffectiveCarStats(carOrId, upgrades = {}) {
-  const car = typeof carOrId === 'string' ? getCarDef(carOrId) : (carOrId ?? getCarDef());
+  const isCarDef =
+    carOrId !== null &&
+    typeof carOrId === 'object' &&
+    typeof carOrId.id === 'string' &&
+    carOrId.stats !== null &&
+    typeof carOrId.stats === 'object' &&
+    Number.isFinite(carOrId.stats.speed) &&
+    Number.isFinite(carOrId.stats.accel) &&
+    Number.isFinite(carOrId.stats.handling) &&
+    carOrId.physics !== null &&
+    typeof carOrId.physics === 'object' &&
+    Number.isFinite(carOrId.physics.maxSpeed) &&
+    Number.isFinite(carOrId.physics.accel) &&
+    Number.isFinite(carOrId.physics.brakeDecel) &&
+    Number.isFinite(carOrId.physics.handling) &&
+    Number.isFinite(carOrId.physics.lateralGrip) &&
+    Number.isFinite(carOrId.physics.driftFactor) &&
+    Number.isFinite(carOrId.physics.driftBonus) &&
+    Number.isFinite(carOrId.physics.offroadResist) &&
+    Number.isFinite(carOrId.physics.mass) &&
+    Number.isFinite(carOrId.physics.nitroEfficiency);
+  const car = typeof carOrId === 'string' ? getCarDef(carOrId) : (isCarDef ? carOrId : getCarDef());
   const effects = getUpgradeEffects(upgrades);
 
   const base = { ...car.stats };

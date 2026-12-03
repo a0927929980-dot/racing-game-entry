@@ -338,6 +338,47 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   staleStore.remove('k');
   assert.equal(staleStore.getJson('k', null), null);
 
+  // Regression: remove()-throw followed by clear() on minimal mock without .length/.key()
+  const minimalMap = new Map([
+    ['test_min_x', JSON.stringify({ v: 1 })],
+    ['test_min_profile', JSON.stringify({ credits: 500 })],
+  ]);
+  const minimalSelectiveBacking = {
+    getItem: (k) => (minimalMap.has(k) ? minimalMap.get(k) : null),
+    setItem: (k, v) => { minimalMap.set(k, v); },
+    removeItem: (k) => {
+      if (k === 'test_min_x') throw new Error('SecurityError');
+      minimalMap.delete(k);
+    },
+  };
+  const minStore = createStorage('test_min_', minimalSelectiveBacking);
+  assert.deepEqual(minStore.getJson('x'), { v: 1 });
+  minStore.remove('x');
+  assert.equal(minStore.getJson('x', null), null);
+  minStore.clear();
+  assert.equal(minStore.getJson('x', null), null);
+  assert.equal(minStore.setJson('x', { v: 2 }), true);
+  assert.deepEqual(minStore.getJson('x', null), { v: 2 });
+
+  let failFirstRemove = true;
+  const transientMap = new Map([['test_tr_x', JSON.stringify({ v: 1 })]]);
+  const transientBacking = {
+    getItem: (k) => (transientMap.has(k) ? transientMap.get(k) : null),
+    setItem: (k, v) => { transientMap.set(k, v); },
+    removeItem: (k) => {
+      if (failFirstRemove && k === 'test_tr_x') {
+        failFirstRemove = false;
+        throw new Error('SecurityError');
+      }
+      transientMap.delete(k);
+    },
+  };
+  const transientStore = createStorage('test_tr_', transientBacking);
+  transientStore.remove('x');
+  transientStore.clear();
+  assert.equal(transientMap.has('test_tr_x'), false);
+  assert.equal(transientStore.getJson('x', null), null);
+
   // Regression: sanitizeProfile prototype-key safety & schema parity with createDefaultProfile()
   const sanitized = sanitizeProfile({
     credits: -999,
@@ -526,6 +567,29 @@ test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {
     const rolled = rollItemForRank(badRank, 6, () => 0.5);
     assert.ok(ITEM_IDS.includes(rolled.id));
   }
+
+  // Regression: getEffectiveCarStats structural validation on non-string/malformed inputs
+  const defaultStats = getEffectiveCarStats('apex_gt', {});
+  for (const badCarOrId of [
+    123,
+    {},
+    [],
+    true,
+    { stats: {} },
+    { physics: {} },
+    { stats: {}, physics: { maxSpeed: NaN } },
+    null,
+    undefined,
+    'toString',
+  ]) {
+    const eff = getEffectiveCarStats(badCarOrId, {});
+    assert.equal(eff.carId, DEFAULT_CAR_ID);
+    assert.deepEqual(eff.physics, defaultStats.physics);
+    assert.deepEqual(eff.uiBars, defaultStats.uiBars);
+  }
+  const vortexEff = getEffectiveCarStats(CAR_BY_ID.vortex_x, {});
+  assert.equal(vortexEff.carId, 'vortex_x');
+  assert.equal(vortexEff.physics.maxSpeed, CAR_BY_ID.vortex_x.physics.maxSpeed);
 });
 
 test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts Determinism', () => {

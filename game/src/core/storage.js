@@ -199,7 +199,7 @@ export function createStorage(namespace = 'brg_v2_', backingStorage = undefined)
   }
 
   function clear() {
-    const knownKeys = new Set([...memory.keys(), ...dirtyKeys, 'profile']);
+    const knownKeys = new Set([...memory.keys(), ...dirtyKeys, ...deletedKeys, 'profile']);
     memory.clear();
     dirtyKeys.clear();
     deletedKeys.clear();
