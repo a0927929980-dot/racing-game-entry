@@ -150,13 +150,13 @@ function orient2d(p, q, r) {
   return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
 }
 
-function onSegment(p, q, r, eps) {
-  return (
-    q.x <= Math.max(p.x, r.x) + eps &&
-    q.x >= Math.min(p.x, r.x) - eps &&
-    q.y <= Math.max(p.y, r.y) + eps &&
-    q.y >= Math.min(p.y, r.y) - eps
-  );
+function pointToSegmentDist(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  if (l2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0, 1);
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
 export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
@@ -169,20 +169,32 @@ export function segmentsIntersect(a1, a2, b1, b2, eps = 1e-9) {
     return false;
   }
 
-  const o1 = orient2d(a1, a2, b1);
-  const o2 = orient2d(a1, a2, b2);
-  const o3 = orient2d(b1, b2, a1);
-  const o4 = orient2d(b1, b2, a2);
+  const lenA = Math.hypot(a2.x - a1.x, a2.y - a1.y);
+  const lenB = Math.hypot(b2.x - b1.x, b2.y - b1.y);
 
-  if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
-      ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) {
+  if (lenA <= eps || lenB <= eps) {
+    return (
+      pointToSegmentDist(a1, b1, b2) <= eps ||
+      pointToSegmentDist(a2, b1, b2) <= eps ||
+      pointToSegmentDist(b1, a1, a2) <= eps ||
+      pointToSegmentDist(b2, a1, a2) <= eps
+    );
+  }
+
+  const d1 = orient2d(a1, a2, b1) / lenA;
+  const d2 = orient2d(a1, a2, b2) / lenA;
+  const d3 = orient2d(b1, b2, a1) / lenB;
+  const d4 = orient2d(b1, b2, a2) / lenB;
+
+  if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
+      ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) {
     return true;
   }
 
-  if (Math.abs(o1) <= eps && onSegment(a1, b1, a2, eps)) return true;
-  if (Math.abs(o2) <= eps && onSegment(a1, b2, a2, eps)) return true;
-  if (Math.abs(o3) <= eps && onSegment(b1, a1, b2, eps)) return true;
-  if (Math.abs(o4) <= eps && onSegment(b1, a2, b2, eps)) return true;
+  if (Math.abs(d1) <= eps && pointToSegmentDist(b1, a1, a2) <= eps) return true;
+  if (Math.abs(d2) <= eps && pointToSegmentDist(b2, a1, a2) <= eps) return true;
+  if (Math.abs(d3) <= eps && pointToSegmentDist(a1, b1, b2) <= eps) return true;
+  if (Math.abs(d4) <= eps && pointToSegmentDist(a2, b1, b2) <= eps) return true;
 
   return false;
 }

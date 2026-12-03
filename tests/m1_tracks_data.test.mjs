@@ -274,6 +274,18 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 5 }, { x: 10, y: 5 }), false);
   assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 3, y: 0 }, { x: 8, y: 0 }), true);
 
+  // Regression: scale-invariant segmentsIntersect (short, large, and degenerate segments)
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1e-5, y: 1e-5 }, { x: 0, y: 1e-5 }, { x: 0, y: 2e-5 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1e-5, y: 1e-5 }, { x: 0, y: 1e-5 }, { x: 1e-5, y: 0 }), true);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1000, y: 1000 }, { x: 500, y: 500 + 1e-10 }, { x: 500, y: 1000 }), true);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1000, y: 1000 }, { x: 500, y: 500 + 1e-8 }, { x: 500, y: 1000 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 0 }), true);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 1e-7 }, { x: 5, y: 1e-7 }), false);
+  assert.equal(segmentsIntersect({ x: 2, y: 3 }, { x: 2, y: 3 }, { x: 2, y: 3 }, { x: 2, y: 3 }), true);
+  assert.equal(segmentsIntersect({ x: 2, y: 3 }, { x: 2, y: 3 }, { x: 2, y: 3 + 1e-7 }, { x: 2, y: 3 + 1e-7 }), false);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 1e-9, y: 0 }, { x: 0.5e-9, y: 0.5e-9 }, { x: 0.5e-9, y: 1 }), true);
+  assert.equal(segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10 + 0.9e-9, y: 10 + 0.9e-9 }, { x: 20, y: 20 }), false);
+
   // RNG
   assert.equal(normalizeSeed('race-seed'), normalizeSeed('race-seed'));
   const r1 = createRng(12345);
@@ -571,6 +583,90 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   enumStore.clear();
   assert.equal(enumMap.size, 0);
   assert.equal(enumStore.getJson('b', null), null);
+
+  // Regression: getJson evicts stale memory cache on clean null after external wipe, while preserving error/dirty fallback
+  const wipeMap = new Map();
+  let throwOnGet = false;
+  let throwOnSet = false;
+  const wipeBacking = {
+    get length() {
+      return wipeMap.size;
+    },
+    key: (i) => Array.from(wipeMap.keys())[i] ?? null,
+    getItem: (k) => {
+      if (throwOnGet) throw new Error('SecurityError');
+      return wipeMap.has(k) ? wipeMap.get(k) : null;
+    },
+    setItem: (k, v) => {
+      if (throwOnSet) throw new Error('QuotaExceededError');
+      wipeMap.set(k, v);
+    },
+    removeItem: (k) => wipeMap.delete(k),
+  };
+  const wipeStore = createStorage('test_wipe_', wipeBacking);
+  assert.equal(wipeStore.setJson('k', { v: 2 }), true);
+  throwOnGet = true;
+  assert.deepEqual(wipeStore.getJson('k', null), { v: 2 });
+  throwOnGet = false;
+  wipeMap.set('test_wipe_k', '{corrupt');
+  assert.deepEqual(wipeStore.getJson('k', null), { v: 2 });
+  wipeMap.clear();
+  assert.equal(wipeStore.getJson('k', null), null);
+  assert.deepEqual(wipeStore.getJson('k', { empty: true }), { empty: true });
+  throwOnGet = true;
+  assert.equal(wipeStore.getJson('k', null), null);
+  throwOnGet = false;
+  assert.equal(wipeStore.setJson('dirtyKey', { v: 3 }), true);
+  throwOnSet = true;
+  assert.equal(wipeStore.setJson('dirtyKey', { v: 4 }), true);
+  wipeMap.clear();
+  assert.deepEqual(wipeStore.getJson('dirtyKey', null), { v: 4 });
+
+  // Regression: clear() still removes knownKeys (including 'profile') when backing.key() throws
+  const throwKeyMap = new Map([
+    ['test_tk_profile', JSON.stringify({ credits: 777 })],
+    ['test_tk_extra', JSON.stringify({ ok: true })],
+  ]);
+  const throwKeyBacking = {
+    get length() {
+      return throwKeyMap.size;
+    },
+    key: () => {
+      throw new Error('KeyErr');
+    },
+    getItem: (k) => (throwKeyMap.has(k) ? throwKeyMap.get(k) : null),
+    setItem: (k, v) => { throwKeyMap.set(k, v); },
+    removeItem: (k) => throwKeyMap.delete(k),
+  };
+  const throwKeyStore = createStorage('test_tk_', throwKeyBacking);
+  assert.deepEqual(throwKeyStore.getJson('extra', null), { ok: true });
+  throwKeyStore.clear();
+  assert.equal(throwKeyMap.has('test_tk_profile'), false);
+  assert.equal(throwKeyMap.has('test_tk_extra'), false);
+  assert.equal(throwKeyStore.getJson('profile', null), null);
+  assert.equal(createStorage('test_tk_', throwKeyBacking).getJson('profile', null), null);
+
+  // Partial key() throw still removes keys discovered before the throw plus knownKeys
+  const partialKeyMap = new Map([
+    ['test_pk_discovered', JSON.stringify(1)],
+    ['test_pk_profile', JSON.stringify({ credits: 888 })],
+  ]);
+  const partialKeyBacking = {
+    get length() {
+      return partialKeyMap.size;
+    },
+    key: (i) => {
+      if (i === 0) return 'test_pk_discovered';
+      throw new Error('KeyErr');
+    },
+    getItem: (k) => (partialKeyMap.has(k) ? partialKeyMap.get(k) : null),
+    setItem: (k, v) => { partialKeyMap.set(k, v); },
+    removeItem: (k) => partialKeyMap.delete(k),
+  };
+  const partialKeyStore = createStorage('test_pk_', partialKeyBacking);
+  partialKeyStore.clear();
+  assert.equal(partialKeyMap.has('test_pk_discovered'), false);
+  assert.equal(partialKeyMap.has('test_pk_profile'), false);
 });
 
 test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {

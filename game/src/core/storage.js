@@ -162,15 +162,29 @@ export function createStorage(namespace = 'brg_v2_', backingStorage = undefined)
 
     const backing = getBacking();
     if (backing) {
+      let raw;
+      let readOk = false;
       try {
-        const raw = backing.getItem(namespace + key);
-        if (typeof raw === 'string') {
-          const parsed = JSON.parse(raw);
-          memory.set(key, raw);
-          return cloneValue(parsed);
-        }
+        raw = backing.getItem(namespace + key);
+        readOk = true;
       } catch {
-        // Fall through to in-memory fallback when backing read or parse fails.
+        // Fall through to in-memory fallback when backing read fails.
+      }
+      if (readOk) {
+        if (typeof raw === 'string') {
+          try {
+            const parsed = JSON.parse(raw);
+            memory.set(key, raw);
+            return cloneValue(parsed);
+          } catch {
+            // Fall through to in-memory fallback when backing value is corrupt.
+          }
+        } else {
+          // Backing cleanly reported absent key; evict stale in-memory cache.
+          memory.delete(key);
+          restoredAfterClear.delete(key);
+          return cloneValue(fallback);
+        }
       }
     }
     if (memory.has(key)) {
@@ -242,11 +256,11 @@ export function createStorage(namespace = 'brg_v2_', backingStorage = undefined)
 
     let enumerated = false;
     let clearFailed = false;
+    const toRemove = new Set();
+    for (const k of knownKeys) {
+      toRemove.add(namespace + k);
+    }
     try {
-      const toRemove = new Set();
-      for (const k of knownKeys) {
-        toRemove.add(namespace + k);
-      }
       const len = backing.length;
       if (Number.isInteger(len) && len >= 0 && typeof backing.key === 'function') {
         for (let i = 0; i < len; i++) {
@@ -257,18 +271,19 @@ export function createStorage(namespace = 'brg_v2_', backingStorage = undefined)
         }
         enumerated = true;
       }
-      for (const fullKey of toRemove) {
-        try {
-          backing.removeItem(fullKey);
-        } catch {
-          clearFailed = true;
-          if (fullKey.startsWith(namespace)) {
-            deletedKeys.add(fullKey.slice(namespace.length));
-          }
-        }
-      }
     } catch {
       clearFailed = true;
+    }
+
+    for (const fullKey of toRemove) {
+      try {
+        backing.removeItem(fullKey);
+      } catch {
+        clearFailed = true;
+        if (fullKey.startsWith(namespace)) {
+          deletedKeys.add(fullKey.slice(namespace.length));
+        }
+      }
     }
 
     if (clearFailed) {
