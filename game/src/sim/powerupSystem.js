@@ -2,498 +2,172 @@ import { angleDiff, clamp, wrapAngle } from '../core/math.js';
 import { getItemDef, rollItemForRank } from '../data/items.js';
 import { CAR_RADIUS } from './physics.js';
 
-const PICKUP_RADIUS = 28;
-const DROP_GRACE_SEC = 0.45;
-
-function normalizeS(s, totalLength) {
-  return ((s % totalLength) + totalLength) % totalLength;
-}
-
-function wrapForward(delta, totalLength) {
-  return ((delta % totalLength) + totalLength) % totalLength;
-}
-
-export function createPowerupState(trackModel, mode = 'race') {
+export function createPowerupState(track, mode = 'race') {
   const disabled = mode === 'time_trial';
-  const respawnSec = mode === 'practice' ? 2.0 : mode === 'race' ? 4.5 : Infinity;
   const boxes = [];
-
-  if (!disabled && trackModel && Array.isArray(trackModel.itemZones)) {
-    let nextBoxId = 1;
-    for (let z = 0; z < trackModel.itemZones.length; z++) {
-      const zone = trackModel.itemZones[z];
-      const offsets = Array.isArray(zone.offsets) ? zone.offsets : [0];
-      for (let k = 0; k < offsets.length; k++) {
-        const d = offsets[k];
-        const pt = trackModel.sampleAtS(zone.s, d);
-        boxes.push({
-          id: nextBoxId++,
-          s: zone.s,
-          d,
-          x: pt.x,
-          y: pt.y,
-          active: true,
-          respawnTimer: 0,
-        });
+  if (!disabled) {
+    for (const zone of track?.itemZones || []) {
+      for (const d of zone.offsets || [0]) {
+        const { x, y } = track.sampleAtS(zone.s, d);
+        boxes.push({ id: boxes.length + 1, s: zone.s, d, x, y, active: true, respawnTimer: 0 });
       }
     }
   }
-
   return {
-    mode,
-    disabled,
-    respawnSec,
-    nextEntityId: 1,
-    boxes,
-    hazards: [],
-    projectiles: [],
-    fxEvents: [],
-    audioEvents: [],
-    magnetArcs: [],
+    mode, disabled, boxes, nextEntityId: 1, respawnSec: mode === 'practice' ? 2 : 4.5,
+    hazards: [], projectiles: [], fxEvents: [], audioEvents: [], magnetArcs: [],
   };
 }
 
-function pushFx(state, fx) {
-  state.fxEvents.push(fx);
+function effect(state, type, at, color, radius, duration = 0.4) {
+  state.fxEvents.push({ type, x: at.x, y: at.y, color, radius, timer: duration, maxTimer: duration });
 }
 
-function pushAudio(state, type, detail = null) {
-  state.audioEvents.push({ type, detail });
+function audio(state, type, car, itemId) {
+  state.audioEvents.push({ type, detail: { isPlayer: car.isPlayer, itemId } });
 }
 
-function findNearestAheadRival(actor, racers, trackModel, maxRange) {
-  if (!Array.isArray(racers)) return null;
-  const totalLength = trackModel?.totalLength || 0;
-  let best = null;
-  let bestScore = Infinity;
-
-  for (let i = 0; i < racers.length; i++) {
-    const r = racers[i];
-    if (!r || r === actor || r.id === actor.id || r.finished) continue;
-    if (Number.isFinite(r.phantomTimer) && r.phantomTimer > 0) continue;
-    const distEuclid = Math.hypot(r.x - actor.x, r.y - actor.y);
-    if (distEuclid > maxRange) continue;
-
-    if (totalLength > 0 && Number.isFinite(actor.s) && Number.isFinite(r.s)) {
-      const ds = wrapForward(r.s - actor.s, totalLength);
-      if (ds > 0 && ds < totalLength * 0.65 && ds < bestScore) {
-        bestScore = ds;
-        best = r;
-      }
-    } else if (distEuclid < bestScore) {
-      bestScore = distEuclid;
-      best = r;
-    }
-  }
-  return best;
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-export function activateItem(carState, simState, rng) {
-  if (!carState || !simState || typeof carState.activeItem !== 'string') return false;
-  const def = getItemDef(carState.activeItem);
-  if (!def) {
-    carState.activeItem = null;
-    return false;
+function nearestAhead(actor, sim, radius) {
+  let target = null;
+  const length = sim.trackModel.totalLength;
+  let bestGap = length * 0.5;
+  for (const car of sim.racers) {
+    if (car === actor || car.finished || car.phantomTimer > 0 || distance(actor, car) > radius) continue;
+    const gap = (car.s - actor.s + length) % length;
+    if (gap > 0 && gap < bestGap) {
+      target = car;
+      bestGap = gap;
+    }
   }
-
-  const pState = simState.powerups;
-  const trackModel = simState.trackModel;
-  const racers = simState.racers;
-  const p = def.params;
-  carState.activeItem = null;
-  pushAudio(pState, 'item_use', { itemId: def.id, isPlayer: carState.isPlayer });
-
-  switch (def.id) {
-    case 'nitro': {
-      carState.boostTimer = Math.max(carState.boostTimer || 0, p.durationSec);
-      carState.nitro = clamp((carState.nitro || 0) + p.nitroRefill, 0, 100);
-      carState.nitroActive = true;
-      pushFx(pState, {
-        type: 'boost',
-        x: carState.x,
-        y: carState.y,
-        color: def.color,
-        radius: 34,
-        timer: 0.4,
-        maxTimer: 0.4,
-      });
-      return true;
-    }
-
-    case 'shield': {
-      carState.shieldTimer = Math.max(carState.shieldTimer || 0, p.durationSec);
-      pushFx(pState, {
-        type: 'shield',
-        x: carState.x,
-        y: carState.y,
-        color: def.color,
-        radius: 32,
-        timer: 0.35,
-        maxTimer: 0.35,
-      });
-      return true;
-    }
-
-    case 'banana':
-    case 'oil': {
-      const hx = carState.x - Math.cos(carState.angle) * p.spawnOffsetBack;
-      const hy = carState.y - Math.sin(carState.angle) * p.spawnOffsetBack;
-      const proj = trackModel ? trackModel.project(hx, hy, carState.trackIdx) : null;
-      pState.hazards.push({
-        id: pState.nextEntityId++,
-        type: def.id,
-        ownerId: carState.id,
-        graceTimer: DROP_GRACE_SEC,
-        x: hx,
-        y: hy,
-        s: proj ? proj.s : carState.s,
-        d: proj ? proj.d : carState.d,
-        radius: p.hazardRadius,
-        life: p.hazardLifetimeSec,
-        spinDurationSec: p.spinDurationSec || 0,
-        slowDurationSec: p.slowDurationSec || 0,
-        slowMult: p.slowMult,
-      });
-      return true;
-    }
-
-    case 'missile': {
-      const target = findNearestAheadRival(carState, racers, trackModel, p.lockRange);
-      const sx = carState.x + Math.cos(carState.angle) * 28;
-      const sy = carState.y + Math.sin(carState.angle) * 28;
-      pState.projectiles.push({
-        id: pState.nextEntityId++,
-        type: 'missile',
-        ownerId: carState.id,
-        targetId: target ? target.id : null,
-        x: sx,
-        y: sy,
-        angle: carState.angle,
-        speed: p.projectileSpeed,
-        life: p.maxLifetimeSec,
-        hitRadius: p.hitRadius,
-        turnRate: p.turnRate,
-        stunDurationSec: p.stunDurationSec,
-        slowMult: p.slowMult,
-      });
-      return true;
-    }
-
-    case 'emp': {
-      const rSq = p.shockRadius * p.shockRadius;
-      for (let i = 0; i < racers.length; i++) {
-        const r = racers[i];
-        if (!r || r === carState || r.id === carState.id || r.finished) continue;
-        if (r.phantomTimer > 0) continue;
-        const dx = r.x - carState.x;
-        const dy = r.y - carState.y;
-        if (dx * dx + dy * dy <= rSq) {
-          if (r.shieldTimer > 0) {
-            r.shieldTimer = 0;
-            pushFx(pState, {
-              type: 'shield_block',
-              x: r.x,
-              y: r.y,
-              color: '#22D3EE',
-              radius: 36,
-              timer: 0.4,
-              maxTimer: 0.4,
-            });
-          } else {
-            r.slowTimer = Math.max(r.slowTimer || 0, p.slowDurationSec);
-            r.slowMult = Math.min(r.slowMult || 1, p.slowMult);
-          }
-        }
-      }
-      pushFx(pState, {
-        type: 'emp',
-        x: carState.x,
-        y: carState.y,
-        color: def.color,
-        radius: p.shockRadius,
-        timer: 0.5,
-        maxTimer: 0.5,
-      });
-      return true;
-    }
-
-    case 'magnet': {
-      carState.magnetTimer = Math.max(carState.magnetTimer || 0, p.durationSec);
-      pushFx(pState, {
-        type: 'magnet',
-        x: carState.x,
-        y: carState.y,
-        color: def.color,
-        radius: 40,
-        timer: 0.4,
-        maxTimer: 0.4,
-      });
-      return true;
-    }
-
-    case 'phantom': {
-      carState.phantomTimer = Math.max(carState.phantomTimer || 0, p.durationSec);
-      pushFx(pState, {
-        type: 'phantom',
-        x: carState.x,
-        y: carState.y,
-        color: def.color,
-        radius: 38,
-        timer: 0.45,
-        maxTimer: 0.45,
-      });
-      return true;
-    }
-
-    default:
-      return false;
-  }
+  return target;
 }
 
-export function stepPowerups(simState, dt, rng) {
-  if (!simState || !simState.powerups) return;
-  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : 0;
-  if (safeDt === 0) return;
+function hitOpponent(state, car, itemId) {
+  if (car.shieldTimer > 0) {
+    car.shieldTimer = 0;
+    effect(state, 'shield_block', car, '#22D3EE', 38);
+    audio(state, 'shield_block', car);
+    return;
+  }
+  const { color, params } = getItemDef(itemId);
+  const duration = params.stunDurationSec || params.spinDurationSec || params.slowDurationSec;
+  car.slowTimer = Math.max(car.slowTimer, duration);
+  car.slowMult = Math.min(car.slowMult, params.slowMult);
+  if (itemId === 'oil') car.wobbleTimer = Math.max(car.wobbleTimer, duration);
+  if (itemId === 'banana' || itemId === 'missile') {
+    car.spinTimer = Math.max(car.spinTimer, itemId === 'missile' ? duration * 0.65 : duration);
+  }
+  effect(state, 'hit', car, color, 40);
+  audio(state, 'hit', car);
+}
 
-  const pState = simState.powerups;
-  const racers = simState.racers || [];
-  const trackModel = simState.trackModel;
-  const totalRacers = pState.mode === 'practice' ? 1 : racers.length;
-  const randFn = rng && typeof rng.next === 'function' ? rng.next : Math.random;
-
-  pState.magnetArcs.length = 0;
-
-  // 1. Item boxes respawn & pickup
-  if (!pState.disabled) {
-    const pickupRadSq = PICKUP_RADIUS * PICKUP_RADIUS;
-    for (let i = 0; i < pState.boxes.length; i++) {
-      const box = pState.boxes[i];
-      if (!box.active) {
-        box.respawnTimer -= safeDt;
-        if (box.respawnTimer <= 0) {
-          box.active = true;
-          box.respawnTimer = 0;
-        }
-        continue;
-      }
-
-      for (let j = 0; j < racers.length; j++) {
-        const car = racers[j];
-        if (!car || car.finished || car.activeItem) continue;
-        const dx = car.x - box.x;
-        const dy = car.y - box.y;
-        if (dx * dx + dy * dy <= pickupRadSq) {
-          const rolled = rollItemForRank(car.rank || 1, totalRacers, randFn);
-          car.activeItem = rolled ? rolled.id : 'nitro';
-          box.active = false;
-          box.respawnTimer = pState.respawnSec;
-          pushFx(pState, {
-            type: 'pickup',
-            x: box.x,
-            y: box.y,
-            color: rolled ? rolled.color : '#00E5FF',
-            radius: 26,
-            timer: 0.35,
-            maxTimer: 0.35,
-          });
-          pushAudio(pState, 'item_pickup', { itemId: car.activeItem, isPlayer: car.isPlayer });
-          break;
-        }
+export function activateItem(car, sim) {
+  if (!car?.activeItem || !sim?.powerups) return false;
+  const def = getItemDef(car.activeItem);
+  car.activeItem = null;
+  if (!def) return false;
+  const { id, params, color } = def;
+  const state = sim.powerups;
+  audio(state, 'item_use', car, id);
+  if (id === 'banana' || id === 'oil' || id === 'missile') {
+    const missile = id === 'missile';
+    const offset = missile ? 28 : -params.spawnOffsetBack;
+    const x = car.x + Math.cos(car.angle) * offset;
+    const y = car.y + Math.sin(car.angle) * offset;
+    const entity = { type: id, id: state.nextEntityId++, ownerId: car.id, x, y };
+    if (missile) {
+      state.projectiles.push({ ...entity, angle: car.angle, targetId: nearestAhead(car, sim, params.lockRange)?.id,
+        life: params.maxLifetimeSec, speed: params.projectileSpeed, turnRate: params.turnRate, hitRadius: params.hitRadius });
+    } else {
+      const { s, d } = sim.trackModel.project(x, y, car.trackIdx);
+      state.hazards.push({ ...entity, s, d, radius: params.hazardRadius, life: params.hazardLifetimeSec, graceTimer: 0.45 });
+    }
+  } else if (id === 'emp') {
+    for (const rival of sim.racers) {
+      if (rival !== car && !rival.finished && !rival.phantomTimer && distance(car, rival) <= params.shockRadius) {
+        hitOpponent(state, rival, id);
       }
     }
-  }
-
-  // 2. Magnet pull toward nearest ahead rival
-  const magDef = getItemDef('magnet');
-  const pullRange = magDef ? magDef.params.pullRange : 720;
-  const pullStrength = magDef ? magDef.params.pullStrength : 1.15;
-  for (let i = 0; i < racers.length; i++) {
-    const car = racers[i];
-    if (!car || car.finished || !(car.magnetTimer > 0)) continue;
-    const target = findNearestAheadRival(car, racers, trackModel, pullRange);
-    if (target) {
-      const dx = target.x - car.x;
-      const dy = target.y - car.y;
-      const d = Math.hypot(dx, dy);
-      if (d > 10) {
-        const accel = 180 * pullStrength * safeDt;
-        car.vx += (dx / d) * accel;
-        car.vy += (dy / d) * accel;
-        car.speed = Math.hypot(car.vx, car.vy);
-        pState.magnetArcs.push({
-          x1: car.x,
-          y1: car.y,
-          x2: target.x,
-          y2: target.y,
-        });
-      }
+    effect(state, id, car, color, params.shockRadius, 0.5);
+  } else {
+    const timer = (id === 'nitro' ? 'boost' : id) + 'Timer';
+    car[timer] = Math.max(car[timer], params.durationSec);
+    if (id === 'nitro') {
+      car.nitro = Math.min(100, car.nitro + params.nitroRefill);
+      car.nitroActive = true;
     }
+    effect(state, id === 'nitro' ? 'boost' : id, car, color, 38);
   }
+  return true;
+}
 
-  // 3. Hazards update & hit detection
-  for (let i = pState.hazards.length - 1; i >= 0; i--) {
-    const h = pState.hazards[i];
-    h.life -= safeDt;
-    if (h.graceTimer > 0) h.graceTimer = Math.max(0, h.graceTimer - safeDt);
-    if (h.life <= 0) {
-      pState.hazards.splice(i, 1);
+function guideMissile(missile, sim, dt) {
+  const target = sim.racers.find(car => car.id === missile.targetId && !car.finished && !car.phantomTimer);
+  const track = sim.trackModel;
+  const aim = target || track.sampleAtS(track.project(missile.x, missile.y).s + 90);
+  const desired = Math.atan2(aim.y - missile.y, aim.x - missile.x);
+  const turn = missile.turnRate * (target ? 1 : 0.65) * dt;
+  missile.angle = wrapAngle(missile.angle + clamp(angleDiff(missile.angle, desired), -turn, turn));
+  missile.x += Math.cos(missile.angle) * missile.speed * dt;
+  missile.y += Math.sin(missile.angle) * missile.speed * dt;
+}
+
+export function stepPowerups(sim, dt, rng) {
+  if (!sim?.powerups || !Number.isFinite(dt) || dt <= 0) return;
+  dt = Math.min(dt, 0.05);
+  const state = sim.powerups;
+  for (const box of state.boxes) {
+    if (!box.active) {
+      box.respawnTimer -= dt;
+      if (box.respawnTimer <= 0) box.active = true;
       continue;
     }
-
-    const hitRad = h.radius + CAR_RADIUS;
-    const hitRadSq = hitRad * hitRad;
-    let consumed = false;
-
-    for (let j = 0; j < racers.length; j++) {
-      const car = racers[j];
-      if (!car || car.finished || car.phantomTimer > 0) continue;
-      if (car.id === h.ownerId && h.graceTimer > 0) continue;
-      const dx = car.x - h.x;
-      const dy = car.y - h.y;
-      if (dx * dx + dy * dy <= hitRadSq) {
-        if (car.shieldTimer > 0) {
-          car.shieldTimer = 0;
-          pushFx(pState, {
-            type: 'shield_block',
-            x: car.x,
-            y: car.y,
-            color: '#22D3EE',
-            radius: 34,
-            timer: 0.4,
-            maxTimer: 0.4,
-          });
-          pushAudio(pState, 'shield_block', { isPlayer: car.isPlayer });
-        } else if (h.type === 'banana') {
-          car.spinTimer = Math.max(car.spinTimer || 0, h.spinDurationSec);
-          car.slowTimer = Math.max(car.slowTimer || 0, h.spinDurationSec);
-          car.slowMult = Math.min(car.slowMult || 1, h.slowMult);
-          pushFx(pState, {
-            type: 'hit',
-            x: car.x,
-            y: car.y,
-            color: '#FACC15',
-            radius: 34,
-            timer: 0.4,
-            maxTimer: 0.4,
-          });
-          pushAudio(pState, 'hit', { isPlayer: car.isPlayer });
-        } else if (h.type === 'oil') {
-          car.slowTimer = Math.max(car.slowTimer || 0, h.slowDurationSec);
-          car.slowMult = Math.min(car.slowMult || 1, h.slowMult);
-          car.wobbleTimer = Math.max(car.wobbleTimer || 0, h.slowDurationSec);
-          pushFx(pState, {
-            type: 'hit',
-            x: car.x,
-            y: car.y,
-            color: '#A855F7',
-            radius: 32,
-            timer: 0.4,
-            maxTimer: 0.4,
-          });
-          pushAudio(pState, 'hit', { isPlayer: car.isPlayer });
-        }
-        consumed = true;
-        break;
-      }
-    }
-
-    if (consumed) {
-      pState.hazards.splice(i, 1);
-    }
+    const car = sim.racers.find(c => !c.finished && !c.activeItem && distance(c, box) <= 28);
+    if (!car) continue;
+    const item = rollItemForRank(car.rank, sim.racers.length, rng?.next);
+    car.activeItem = item.id;
+    box.active = false;
+    box.respawnTimer = state.respawnSec;
+    effect(state, 'pickup', box, item.color, 26, 0.35);
+    audio(state, 'item_pickup', car, item.id);
+  }
+  state.magnetArcs.length = 0;
+  for (const car of sim.racers) {
+    if (car.finished || !car.magnetTimer) continue;
+    const { pullRange, pullStrength } = getItemDef('magnet').params;
+    const rival = nearestAhead(car, sim, pullRange);
+    if (!rival) continue;
+    const gap = distance(rival, car);
+    if (gap < 10) continue;
+    const accel = 180 * pullStrength * dt / gap;
+    car.vx += (rival.x - car.x) * accel;
+    car.vy += (rival.y - car.y) * accel;
+    state.magnetArcs.push({ x1: car.x, y1: car.y, x2: rival.x, y2: rival.y });
   }
 
-  // 4. Projectiles (homing missiles)
-  for (let i = pState.projectiles.length - 1; i >= 0; i--) {
-    const m = pState.projectiles[i];
-    m.life -= safeDt;
-    if (m.life <= 0) {
-      pState.projectiles.splice(i, 1);
-      continue;
-    }
-
-    let target = null;
-    if (m.targetId) {
-      for (let j = 0; j < racers.length; j++) {
-        if (racers[j].id === m.targetId) {
-          target = racers[j];
-          break;
-        }
+  for (const entities of [state.hazards, state.projectiles]) {
+    for (let i = entities.length - 1; i >= 0; i--) {
+      const entity = entities[i];
+      const missile = entity.type === 'missile';
+      entity.life -= dt;
+      if (entity.life > 0) {
+        if (missile) guideMissile(entity, sim, dt);
+        else entity.graceTimer = Math.max(0, entity.graceTimer - dt);
+        const radius = CAR_RADIUS + (missile ? entity.hitRadius : entity.radius);
+        const victim = sim.racers.find(car => !car.finished && !car.phantomTimer &&
+          !(car.id === entity.ownerId && (missile || entity.graceTimer > 0)) && distance(car, entity) <= radius);
+        if (!victim) continue;
+        hitOpponent(state, victim, entity.type);
       }
-      if (!target || target.finished || target.phantomTimer > 0) {
-        m.targetId = null;
-        target = null;
-      }
-    }
-
-    if (target) {
-      const desired = Math.atan2(target.y - m.y, target.x - m.x);
-      const err = angleDiff(m.angle, desired);
-      const maxTurn = m.turnRate * safeDt;
-      m.angle = wrapAngle(m.angle + clamp(err, -maxTurn, maxTurn));
-    } else if (trackModel) {
-      const proj = trackModel.project(m.x, m.y);
-      const ahead = trackModel.sampleAtS(normalizeS(proj.s + 90, trackModel.totalLength), 0);
-      const desired = Math.atan2(ahead.y - m.y, ahead.x - m.x);
-      const err = angleDiff(m.angle, desired);
-      const maxTurn = (m.turnRate * 0.65) * safeDt;
-      m.angle = wrapAngle(m.angle + clamp(err, -maxTurn, maxTurn));
-    }
-
-    m.x += Math.cos(m.angle) * m.speed * safeDt;
-    m.y += Math.sin(m.angle) * m.speed * safeDt;
-
-    const hitRad = m.hitRadius + CAR_RADIUS;
-    const hitRadSq = hitRad * hitRad;
-    let exploded = false;
-
-    for (let j = 0; j < racers.length; j++) {
-      const car = racers[j];
-      if (!car || car.id === m.ownerId || car.finished || car.phantomTimer > 0) continue;
-      const dx = car.x - m.x;
-      const dy = car.y - m.y;
-      if (dx * dx + dy * dy <= hitRadSq) {
-        if (car.shieldTimer > 0) {
-          car.shieldTimer = 0;
-          pushFx(pState, {
-            type: 'shield_block',
-            x: car.x,
-            y: car.y,
-            color: '#22D3EE',
-            radius: 38,
-            timer: 0.45,
-            maxTimer: 0.45,
-          });
-          pushAudio(pState, 'shield_block', { isPlayer: car.isPlayer });
-        } else {
-          car.spinTimer = Math.max(car.spinTimer || 0, m.stunDurationSec * 0.65);
-          car.slowTimer = Math.max(car.slowTimer || 0, m.stunDurationSec);
-          car.slowMult = Math.min(car.slowMult || 1, m.slowMult);
-          pushFx(pState, {
-            type: 'hit',
-            x: car.x,
-            y: car.y,
-            color: '#EF4444',
-            radius: 44,
-            timer: 0.5,
-            maxTimer: 0.5,
-          });
-          pushAudio(pState, 'hit', { isPlayer: car.isPlayer });
-        }
-        exploded = true;
-        break;
-      }
-    }
-
-    if (exploded) {
-      pState.projectiles.splice(i, 1);
+      entities.splice(i, 1);
     }
   }
-
-  // 5. Transient FX timers
-  for (let i = pState.fxEvents.length - 1; i >= 0; i--) {
-    pState.fxEvents[i].timer -= safeDt;
-    if (pState.fxEvents[i].timer <= 0) {
-      pState.fxEvents.splice(i, 1);
-    }
+  for (let i = state.fxEvents.length - 1; i >= 0; i--) {
+    state.fxEvents[i].timer -= dt;
+    if (state.fxEvents[i].timer <= 0) state.fxEvents.splice(i, 1);
   }
 }

@@ -1,187 +1,48 @@
-function deepFreeze(value, seen = new WeakSet()) {
-  if (value === null || typeof value !== 'object' || seen.has(value)) {
-    return value;
-  }
-  seen.add(value);
-  const keys = Object.getOwnPropertyNames(value);
-  for (let i = 0; i < keys.length; i++) {
-    deepFreeze(value[keys[i]], seen);
-  }
-  return Object.freeze(value);
+function circuit(spec, points, boxes, puddles) {
+  const freeze = Object.freeze;
+  const controlPoints = points.map(([x, y]) => freeze({ x, y }));
+  const puddleSpecs = puddles.map(([sFraction, dFraction, radius]) => freeze({
+    sFraction, dFraction, radius, rainOnly: spec.defaultWeather !== 'rain',
+  }));
+  spec.palette = freeze(spec.palette);
+  return freeze({ ...spec, maxDifficulty: 5, controlPoints: freeze(controlPoints),
+    itemZoneFractions: freeze(boxes), puddleSpecs: freeze(puddleSpecs) });
 }
 
-export const TRACKS = deepFreeze([
-  Object.freeze({
-    id: 'night_city',
-    name: '城市夜赛',
-    nameEn: 'Night City',
-    difficulty: 2,
-    maxDifficulty: 5,
-    difficultyLabel: '★★☆☆☆ 中等',
-    width: 156,
-    curbWidth: 14,
-    defaultWeather: 'night',
-    surfaceGrip: 1.0,
-    offroadGrip: 0.62,
-    offroadDrag: 0.45,
-    palette: Object.freeze({
-      bg: '#080C18',
-      terrain: '#0B1020',
-      terrainAccent: '#131C33',
-      road: '#1C2333',
-      roadEdge: '#2E3B56',
-      curbA: '#00F0FF',
-      curbB: '#FF2A85',
-      centerline: '#4B5E82',
-      accent: '#00F0FF',
-      secondary: '#FF2A85',
-      scenery: 'city',
-    }),
-    controlPoints: Object.freeze([
-      { x: 640, y: 1480 },
-      { x: 1240, y: 1480 },
-      { x: 1860, y: 1480 },
-      { x: 2220, y: 1320 },
-      { x: 2300, y: 920 },
-      { x: 2140, y: 480 },
-      { x: 1740, y: 300 },
-      { x: 1360, y: 420 },
-      { x: 1120, y: 740 },
-      { x: 780, y: 740 },
-      { x: 580, y: 360 },
-      { x: 320, y: 340 },
-      { x: 240, y: 660 },
-      { x: 260, y: 1100 },
-      { x: 360, y: 1390 },
-    ]),
-    itemZoneFractions: Object.freeze([0.11, 0.34, 0.56, 0.80]),
-    puddleSpecs: Object.freeze([
-      { sFraction: 0.22, dFraction: -0.25, radius: 34, rainOnly: true },
-      { sFraction: 0.45, dFraction: 0.22, radius: 36, rainOnly: true },
-      { sFraction: 0.68, dFraction: -0.18, radius: 32, rainOnly: true },
-      { sFraction: 0.89, dFraction: 0.20, radius: 35, rainOnly: true },
-    ]),
-  }),
-  Object.freeze({
-    id: 'desert_offroad',
-    name: '沙漠越野',
-    nameEn: 'Desert Offroad',
-    difficulty: 3,
-    maxDifficulty: 5,
-    difficultyLabel: '★★★☆☆ 挑战',
-    width: 162,
-    curbWidth: 16,
-    defaultWeather: 'sunny',
-    surfaceGrip: 0.90,
-    offroadGrip: 0.52,
-    offroadDrag: 0.65,
-    palette: Object.freeze({
-      bg: '#B9522B',
-      terrain: '#D9934E',
-      terrainAccent: '#C85A32',
-      road: '#8C583A',
-      roadEdge: '#B87A4B',
-      curbA: '#F59E0B',
-      curbB: '#FFF7ED',
-      centerline: '#C9966B',
-      accent: '#F59E0B',
-      secondary: '#C85A32',
-      scenery: 'desert',
-    }),
-    controlPoints: Object.freeze([
-      { x: 660, y: 1500 },
-      { x: 1300, y: 1520 },
-      { x: 1920, y: 1440 },
-      { x: 2260, y: 1160 },
-      { x: 2240, y: 720 },
-      { x: 1960, y: 360 },
-      { x: 1540, y: 380 },
-      { x: 1340, y: 740 },
-      { x: 1140, y: 1020 },
-      { x: 820, y: 980 },
-      { x: 700, y: 600 },
-      { x: 560, y: 330 },
-      { x: 280, y: 380 },
-      { x: 240, y: 740 },
-      { x: 280, y: 1160 },
-      { x: 420, y: 1420 },
-    ]),
-    itemZoneFractions: Object.freeze([0.12, 0.35, 0.62, 0.84]),
-    puddleSpecs: Object.freeze([
-      { sFraction: 0.26, dFraction: 0.20, radius: 36, rainOnly: true },
-      { sFraction: 0.52, dFraction: -0.22, radius: 34, rainOnly: true },
-      { sFraction: 0.77, dFraction: 0.15, radius: 38, rainOnly: true },
-    ]),
-  }),
-  Object.freeze({
-    id: 'rainy_mountain',
-    name: '雨夜山道',
-    nameEn: 'Rainy Mountain',
-    difficulty: 4,
-    maxDifficulty: 5,
-    difficultyLabel: '★★★★☆ 困难',
-    width: 138,
-    curbWidth: 14,
-    defaultWeather: 'rain',
-    surfaceGrip: 0.92,
-    offroadGrip: 0.50,
-    offroadDrag: 0.55,
-    palette: Object.freeze({
-      bg: '#071014',
-      terrain: '#0D171E',
-      terrainAccent: '#13242E',
-      road: '#17222B',
-      roadEdge: '#273A47',
-      curbA: '#10B981',
-      curbB: '#F59E0B',
-      centerline: '#3F5A6B',
-      accent: '#10B981',
-      secondary: '#F59E0B',
-      scenery: 'mountain',
-    }),
-    controlPoints: Object.freeze([
-      { x: 620, y: 1540 },
-      { x: 1260, y: 1540 },
-      { x: 1920, y: 1520 },
-      { x: 2280, y: 1380 },
-      { x: 2340, y: 1120 },
-      { x: 2040, y: 990 },
-      { x: 1620, y: 1000 },
-      { x: 1360, y: 890 },
-      { x: 1360, y: 610 },
-      { x: 1620, y: 500 },
-      { x: 2040, y: 520 },
-      { x: 2320, y: 420 },
-      { x: 2320, y: 220 },
-      { x: 1980, y: 180 },
-      { x: 1540, y: 240 },
-      { x: 1160, y: 520 },
-      { x: 920, y: 490 },
-      { x: 740, y: 250 },
-      { x: 380, y: 270 },
-      { x: 240, y: 540 },
-      { x: 520, y: 780 },
-      { x: 520, y: 980 },
-      { x: 260, y: 1180 },
-      { x: 340, y: 1440 },
-    ]),
-    itemZoneFractions: Object.freeze([0.10, 0.28, 0.43, 0.64, 0.85]),
-    puddleSpecs: Object.freeze([
-      { sFraction: 0.18, dFraction: 0.22, radius: 32, rainOnly: false },
-      { sFraction: 0.36, dFraction: -0.25, radius: 30, rainOnly: false },
-      { sFraction: 0.55, dFraction: 0.18, radius: 34, rainOnly: false },
-      { sFraction: 0.70, dFraction: -0.20, radius: 30, rainOnly: false },
-      { sFraction: 0.86, dFraction: 0.24, radius: 32, rainOnly: false },
-    ]),
-  }),
+export const TRACKS = Object.freeze([
+  circuit({
+    id: 'night_city', name: '城市夜赛', nameEn: 'Night City', difficulty: 2, difficultyLabel: '★★☆☆☆ 中等',
+    defaultWeather: 'night', width: 156, curbWidth: 14, surfaceGrip: 1, offroadGrip: 0.62, offroadDrag: 0.45,
+    palette: { bg: '#080C18', terrain: '#0B1020', terrainAccent: '#131C33', road: '#1C2333', roadEdge: '#2E3B56',
+      curbA: '#00F0FF', curbB: '#FF2A85', centerline: '#4B5E82', accent: '#00F0FF', secondary: '#FF2A85', scenery: 'city' },
+  }, [
+    [1860,1480], [2220,1320], [2300,920], [2140,480], [1740,300], [1360,420], [1120,740], [780,740],
+    [580,360], [320,340], [240,660], [260,1100], [360,1390], [640,1480], [1240,1480],
+  ], [0.028,0.31,0.55,0.79], [[0.22,-0.25,34],[0.45,0.22,36],[0.68,-0.18,32],[0.89,0.2,35]]),
+  circuit({
+    id: 'desert_offroad', name: '沙漠越野', nameEn: 'Desert Offroad', difficulty: 3, difficultyLabel: '★★★☆☆ 挑战',
+    defaultWeather: 'sunny', width: 162, curbWidth: 16, surfaceGrip: 0.9, offroadGrip: 0.52, offroadDrag: 0.65,
+    palette: { bg: '#B9522B', terrain: '#D9934E', terrainAccent: '#C85A32', road: '#8C583A', roadEdge: '#B87A4B',
+      curbA: '#F59E0B', curbB: '#FFF7ED', centerline: '#C9966B', accent: '#F59E0B', secondary: '#C85A32', scenery: 'desert' },
+  }, [
+    [660,1500], [1300,1520], [1920,1440], [2260,1160], [2240,720], [1960,360], [1540,380], [1340,740],
+    [1140,1020], [820,980], [700,600], [560,330], [280,380], [240,740], [280,1160], [420,1420],
+  ], [0.12,0.35,0.62,0.84], [[0.26,0.2,36],[0.52,-0.22,34],[0.77,0.15,38]]),
+  circuit({
+    id: 'rainy_mountain', name: '雨夜山道', nameEn: 'Rainy Mountain', difficulty: 4, difficultyLabel: '★★★★☆ 困难',
+    defaultWeather: 'rain', width: 138, curbWidth: 14, surfaceGrip: 0.92, offroadGrip: 0.5, offroadDrag: 0.55,
+    palette: { bg: '#071014', terrain: '#0D171E', terrainAccent: '#13242E', road: '#17222B', roadEdge: '#273A47',
+      curbA: '#10B981', curbB: '#F59E0B', centerline: '#3F5A6B', accent: '#10B981', secondary: '#F59E0B', scenery: 'mountain' },
+  }, [
+    [620,1540],[1260,1540],[1920,1520],[2280,1380],[2340,1120],[2040,990],[1620,1000],[1360,890],
+    [1360,610],[1620,500],[2040,520],[2320,420],[2320,220],[1980,180],[1540,240],[1160,520],
+    [920,490],[740,250],[380,270],[240,540],[520,780],[520,980],[260,1180],[340,1440],
+  ], [0.1,0.28,0.43,0.64,0.85], [[0.18,0.22,32],[0.36,-0.25,30],[0.55,0.18,34],[0.70,-0.2,30],[0.86,0.24,32]]),
 ]);
 
-export const TRACKS_BY_ID = deepFreeze(
-  Object.assign(Object.create(null), Object.fromEntries(TRACKS.map((track) => [track.id, track]))),
-);
+export const TRACKS_BY_ID = Object.freeze(Object.assign(Object.create(null),
+  Object.fromEntries(TRACKS.map(track => [track.id, track]))));
 
-export function getTrackDef(trackId) {
-  return typeof trackId === 'string' && Object.hasOwn(TRACKS_BY_ID, trackId)
-    ? TRACKS_BY_ID[trackId]
-    : TRACKS[0];
+export function getTrackDef(id) {
+  return (typeof id === 'string' && TRACKS_BY_ID[id]) || TRACKS[0];
 }

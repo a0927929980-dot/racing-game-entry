@@ -7,84 +7,38 @@ export function createTrackModel(trackDef, lutCount = 400) {
   const totalLength = dense[denseCount - 1].s + closeSegLen;
   const ds = totalLength / lutCount;
 
-  const cumS = new Float64Array(denseCount + 1);
-  for (let i = 0; i < denseCount; i++) {
-    cumS[i] = dense[i].s;
-  }
-  cumS[denseCount] = totalLength;
-
-  const resampled = new Array(lutCount);
+  const resampled = [];
   let denseIdx = 0;
   for (let i = 0; i < lutCount; i++) {
-    const targetS = i * ds;
-    while (denseIdx + 1 < denseCount && cumS[denseIdx + 1] < targetS) {
-      denseIdx++;
-    }
+    const s = i * ds;
+    while (dense[denseIdx + 1]?.s < s) denseIdx++;
     const a = dense[denseIdx];
     const b = dense[(denseIdx + 1) % denseCount];
-    const sA = cumS[denseIdx];
-    const sB = cumS[denseIdx + 1];
-    const span = sB - sA;
-    const t = span > 1e-9 ? clamp((targetS - sA) / span, 0, 1) : 0;
-    resampled[i] = {
-      x: lerp(a.x, b.x, t),
-      y: lerp(a.y, b.y, t),
-      s: targetS,
-    };
+    const span = (dense[denseIdx + 1]?.s ?? totalLength) - a.s;
+    const t = span > 1e-9 ? clamp((s - a.s) / span, 0, 1) : 0;
+    resampled.push({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), s });
   }
 
   const width = trackDef.width;
   const curbWidth = trackDef.curbWidth ?? 14;
   const halfOuter = width * 0.5 + curbWidth;
 
-  const points = new Array(lutCount);
-  for (let i = 0; i < lutCount; i++) {
-    const prev = resampled[(i - 1 + lutCount) % lutCount];
-    const curr = resampled[i];
-    const next = resampled[(i + 1) % lutCount];
-    const tan = norm({ x: next.x - prev.x, y: next.y - prev.y });
-    const nx = -tan.y;
-    const ny = tan.x;
-    const angle = Math.atan2(tan.y, tan.x);
-    points[i] = {
-      idx: i,
-      x: curr.x,
-      y: curr.y,
-      tx: tan.x,
-      ty: tan.y,
-      nx,
-      ny,
-      angle,
-      s: curr.s,
-      width,
-      curvature: 0,
-    };
+  const points = resampled.map((p, idx) => {
+    const prev = resampled[(idx - 1 + lutCount) % lutCount];
+    const next = resampled[(idx + 1) % lutCount];
+    const { x: tx, y: ty } = norm({ x: next.x - prev.x, y: next.y - prev.y });
+    return { ...p, idx, tx, ty, nx: -ty, ny: tx, angle: Math.atan2(ty, tx), width };
+  });
+  for (const point of points) {
+    const prev = points[(point.idx - 1 + lutCount) % lutCount];
+    const next = points[(point.idx + 1) % lutCount];
+    point.curvature = angleDiff(prev.angle, next.angle) / (2 * ds);
   }
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  for (let i = 0; i < lutCount; i++) {
-    const prev = points[(i - 1 + lutCount) % lutCount];
-    const curr = points[i];
-    const next = points[(i + 1) % lutCount];
-    curr.curvature = angleDiff(prev.angle, next.angle) / (2 * ds);
-
-    if (curr.x - halfOuter < minX) minX = curr.x - halfOuter;
-    if (curr.y - halfOuter < minY) minY = curr.y - halfOuter;
-    if (curr.x + halfOuter > maxX) maxX = curr.x + halfOuter;
-    if (curr.y + halfOuter > maxY) maxY = curr.y + halfOuter;
-  }
-
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
   const bounds = {
-    minX,
-    minY,
-    maxX,
-    maxY,
-    worldWidth: 2600,
-    worldHeight: 1900,
+    minX: Math.min(...xs) - halfOuter, maxX: Math.max(...xs) + halfOuter,
+    minY: Math.min(...ys) - halfOuter, maxY: Math.max(...ys) + halfOuter,
+    worldWidth: 2600, worldHeight: 1900,
   };
 
   function sampleAtS(s, d = 0) {
@@ -103,31 +57,14 @@ export function createTrackModel(trackDef, lutCount = 400) {
     const tan = norm({ x: lerp(p0.tx, p1.tx, t), y: lerp(p0.ty, p1.ty, t) });
     const nx = -tan.y;
     const ny = tan.x;
-    const angle = Math.atan2(tan.y, tan.x);
-    const w = lerp(p0.width, p1.width, t);
-    const curvature = lerp(p0.curvature, p1.curvature, t);
-
     return {
-      x: cx + nx * d,
-      y: cy + ny * d,
-      tx: tan.x,
-      ty: tan.y,
-      nx,
-      ny,
-      angle,
-      width: w,
-      curvature,
+      x: cx + nx * d, y: cy + ny * d, tx: tan.x, ty: tan.y, nx, ny,
+      angle: Math.atan2(tan.y, tan.x), width, curvature: lerp(p0.curvature, p1.curvature, t),
     };
   }
 
   function scanSegments(x, y, startOffset, count) {
-    let bestSeg = 0;
-    let bestLocalOffset = 0;
-    let bestT = 0;
-    let bestPx = points[0].x;
-    let bestPy = points[0].y;
-    let bestDistSq = Infinity;
-
+    let best = { distanceSq: Infinity };
     for (let k = 0; k < count; k++) {
       const seg = (((startOffset + k) % lutCount) + lutCount) % lutCount;
       const a = points[seg];
@@ -143,20 +80,12 @@ export function createTrackModel(trackDef, lutCount = 400) {
       const dx = x - px;
       const dy = y - py;
       const dSq = dx * dx + dy * dy;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestSeg = seg;
-        bestLocalOffset = k;
-        bestT = t;
-        bestPx = px;
-        bestPy = py;
-      }
+      if (dSq < best.distanceSq) best = { seg, k, t, px, py, distanceSq: dSq };
     }
-
-    return { bestSeg, bestLocalOffset, bestT, bestPx, bestPy, bestDistSq };
+    return best;
   }
 
-  function project(x, y, hintIdx = null) {
+  function project(x, y, hintIdx = null, local = false) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return {
         s: 0,
@@ -172,31 +101,32 @@ export function createTrackModel(trackDef, lutCount = 400) {
     const fallbackThreshSq = halfOuter * halfOuter;
     let res;
     if (Number.isInteger(hintIdx) && hintIdx >= 0 && hintIdx < lutCount) {
-      const windowCount = 61;
-      res = scanSegments(x, y, hintIdx - 30, windowCount);
-      if (
-        res.bestDistSq > fallbackThreshSq ||
-        res.bestLocalOffset === 0 ||
-        res.bestLocalOffset === windowCount - 1
-      ) {
+      const radius = local ? 5 : 30;
+      const windowCount = radius * 2 + 1;
+      res = scanSegments(x, y, hintIdx - radius, windowCount);
+      if (!local && (
+        res.distanceSq > fallbackThreshSq ||
+        res.k === 0 ||
+        res.k === windowCount - 1
+      )) {
         res = scanSegments(x, y, 0, lutCount);
       }
     } else {
       res = scanSegments(x, y, 0, lutCount);
     }
 
-    const a = points[res.bestSeg];
-    const b = points[(res.bestSeg + 1) % lutCount];
+    const a = points[res.seg];
+    const b = points[(res.seg + 1) % lutCount];
     const tan0 = norm({
-      x: lerp(a.tx, b.tx, res.bestT),
-      y: lerp(a.ty, b.ty, res.bestT),
+      x: lerp(a.tx, b.tx, res.t),
+      y: lerp(a.ty, b.ty, res.t),
     });
     const nx0 = -tan0.y;
     const ny0 = tan0.x;
-    let d = (x - res.bestPx) * nx0 + (y - res.bestPy) * ny0;
-    let s = ((a.s + res.bestT * ds) % totalLength + totalLength) % totalLength;
+    let d = (x - res.px) * nx0 + (y - res.py) * ny0;
+    let s = ((a.s + res.t * ds) % totalLength + totalLength) % totalLength;
     let tangentAngle = Math.atan2(tan0.y, tan0.x);
-    let idx = res.bestSeg;
+    let idx = res.seg;
 
     const halfW = width * 0.5;
     if (Math.abs(d) <= halfW + curbWidth * 1.5) {
@@ -225,19 +155,8 @@ export function createTrackModel(trackDef, lutCount = 400) {
     }
 
     const absD = Math.abs(d);
-    const onTrack = absD <= halfW;
-    const onCurb = absD > halfW && absD <= halfW + curbWidth;
-    const offTrack = absD > halfW + curbWidth;
-
-    return {
-      s,
-      d,
-      idx,
-      tangentAngle,
-      onTrack,
-      onCurb,
-      offTrack,
-    };
+    return { s, d, idx, tangentAngle, onTrack: absD <= halfW,
+      onCurb: absD > halfW && absD <= halfOuter, offTrack: absD > halfOuter };
   }
 
   const itemZones = (trackDef.itemZoneFractions ?? []).map((frac) => ({
@@ -249,37 +168,8 @@ export function createTrackModel(trackDef, lutCount = 400) {
     const s = p.sFraction * totalLength;
     const d = p.dFraction * (width * 0.5);
     const pt = sampleAtS(s, d);
-    return {
-      s,
-      d,
-      radius: p.radius,
-      rainOnly: Boolean(p.rainOnly),
-      x: pt.x,
-      y: pt.y,
-    };
+    return { s, d, radius: p.radius, rainOnly: Boolean(p.rainOnly), x: pt.x, y: pt.y };
   });
-
-  return {
-    id: trackDef.id,
-    name: trackDef.name,
-    nameEn: trackDef.nameEn,
-    difficulty: trackDef.difficulty,
-    maxDifficulty: trackDef.maxDifficulty ?? 5,
-    difficultyLabel: trackDef.difficultyLabel,
-    palette: trackDef.palette,
-    defaultWeather: trackDef.defaultWeather,
-    surfaceGrip: trackDef.surfaceGrip,
-    offroadGrip: trackDef.offroadGrip,
-    offroadDrag: trackDef.offroadDrag,
-    totalLength,
-    ds,
-    width,
-    curbWidth,
-    bounds,
-    points,
-    itemZones,
-    puddles,
-    project,
-    sampleAtS,
-  };
+  return { ...trackDef, maxDifficulty: trackDef.maxDifficulty ?? 5, totalLength,
+    ds, width, curbWidth, bounds, points, itemZones, puddles, project, sampleAtS };
 }

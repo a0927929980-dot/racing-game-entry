@@ -13,6 +13,8 @@ Offline 2D top-down arcade racing game built with zero external runtime dependen
 - **8 Power-ups**: Nitro Boost, Energy Shield, Banana Peel, Homing Missile, Oil Slick, EMP Shockwave, Magnet Pull, and Phantom Overdrive.
 - **Core Mechanics**: 3-tier drift mini-turbos & drift score banking, nitro boost gauge, 4-track Garage upgrade system, live Sunny/Rain/Night weather switching, procedural Web Audio SFX, and complete HUD (lap, position, timers, nitro, item slot, minimap).
 
+The five start lights share a rev meter. Feather the throttle and hold it in the green band at lights-out for a launch boost. The 100 and 50 boards mark the approach to sharp corners. Brake before turn-in or start a drift early to carry more speed out of the apex.
+
 ## Controls
 - `W` / `ArrowUp`: Accelerate
 - `S` / `ArrowDown`: Brake / Reverse

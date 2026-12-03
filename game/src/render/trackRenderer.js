@@ -1,247 +1,196 @@
 import { createRng } from '../core/rng.js';
+import { getGridSlot } from '../sim/startGridLaunch.js';
+import { drawSceneryLandmarks, lightPool } from './sceneryLandmarks.js';
 
-function traceClosedOffsetPath(ctx, points, offset) {
-  ctx.beginPath();
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    const x = p.x + p.nx * offset;
-    const y = p.y + p.ny * offset;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+export function detectCorners(track) {
+  const pts=track.points, size=pts.length;
+  const sharpness=i=>Math.abs(pts[(i+size)%size].curvature);
+  const peaks=pts.filter((p,i)=>sharpness(i)>.002 && sharpness(i)>=sharpness(i-1) && sharpness(i)>=sharpness(i+1));
+  peaks.sort((a,b)=>Math.abs(b.curvature)-Math.abs(a.curvature));
+  const bends=[];
+  for(const p of peaks) {
+    if(bends.every(q=>Math.min(Math.abs(p.s-q.s),track.totalLength-Math.abs(p.s-q.s))>240)) bends.push(p);
   }
-  ctx.closePath();
+  return bends.sort((a,b)=>a.s-b.s);
 }
 
-function drawScenery(ctx, trackModel) {
-  const pal = trackModel.palette;
-  const pts = trackModel.points;
-  const minClear = trackModel.width * 0.5 + trackModel.curbWidth + 55;
-  const rng = createRng(trackModel.id);
+function stroke(c, color, width) {
+  c.strokeStyle=color;
+  c.lineWidth=width;
+  c.stroke();
+}
 
-  ctx.fillStyle = pal.terrain;
-  ctx.fillRect(0, 0, 2600, 1900);
-
-  // Subtle terrain texture grid / contours
-  ctx.strokeStyle = pal.terrainAccent;
-  ctx.lineWidth = 1.5;
-  if (pal.scenery === 'city') {
-    for (let x = 0; x < 2600; x += 80) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, 1900);
-      ctx.stroke();
-    }
-    for (let y = 0; y < 1900; y += 80) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(2600, y);
-      ctx.stroke();
-    }
-  } else {
-    for (let i = 0; i < 24; i++) {
-      ctx.beginPath();
-      ctx.ellipse(rng.range(120, 2480), rng.range(120, 1780), rng.range(90, 260), rng.range(50, 150), rng.range(0, 3.14), 0, Math.PI * 2);
-      ctx.fillStyle = pal.terrainAccent;
-      ctx.globalAlpha = 0.25;
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+function ribbon(c, track, offset, width, color, from=0, to=track.totalLength) {
+  const steps=Math.ceil((to-from)/track.ds);
+  c.beginPath();
+  for(let i=0;i<=steps;i++) {
+    const p=track.sampleAtS(from+(to-from)*i/steps,offset);
+    if(i) c.lineTo(p.x,p.y);
+    else c.moveTo(p.x,p.y);
   }
+  if(to-from>=track.totalLength) c.closePath();
+  stroke(c,color,width);
+}
 
-  // Place thematic off-track props safely away from asphalt
-  for (let i = 0; i < 95; i++) {
-    const x = rng.range(70, 2530);
-    const y = rng.range(70, 1830);
-    let near = false;
-    for (let k = 0; k < pts.length; k += 4) {
-      const dx = x - pts[k].x;
-      const dy = y - pts[k].y;
-      if (dx * dx + dy * dy < minClear * minClear) {
-        near = true;
-        break;
+function atTrack(c, track, s, d, paint) {
+  const p=track.sampleAtS(s,d);
+  c.save();
+  c.translate(p.x,p.y);
+  c.rotate(p.angle);
+  paint(p);
+  c.restore();
+}
+
+function paintRoad(c,t) {
+  const half=t.width/2, pal=t.palette, city=pal.scenery==='city';
+  const desert=pal.scenery==='desert', rng=createRng(t.id);
+  c.lineJoin='round';
+  ribbon(c,t,0,t.width+47,desert?'#996949':'#111d30');
+  ribbon(c,t,0,t.width+37,desert?'#b7825d':'#455265');
+  ribbon(c,t,0,t.width+30,desert?'#b68a62':'#263744');
+  const coat=c.createLinearGradient(0,0,1700,1800);
+  coat.addColorStop(0,pal.road);
+  coat.addColorStop(1,city?'#384257':desert?'#996548':'#3d525b');
+  ribbon(c,t,0,t.width,coat);
+  for(let i=0;i<11500;i++){
+    const p=t.sampleAtS(rng.next()*t.totalLength,rng.range(-half,half));
+    c.fillStyle=i%2?'#ffeece10':'#070c1818';
+    c.fillRect(p.x,p.y,rng.range(.8,2.7),rng.range(.6,1.4));
+  }
+  for(const side of [-1,1]) {
+    ribbon(c,t,side*(half-3),2.3,desert?'#f0cc9e':'#c3ced1');
+    ribbon(c,t,side*(half+8),2,city?'#689dba':'#929484');
+  }
+  c.setLineDash([21,27]);
+  ribbon(c,t,0,2.3,desert?'#ddbc8d99':'#b1bcc267');
+  c.setLineDash([]);
+  for(let s=30;s<t.totalLength;s+=147) {
+    const side=Math.floor(s/147)%2===0?1:-1;
+    const p=t.sampleAtS(s,side*(half+23));
+    lightPool(c,p.x,p.y,107,city?(side>0?'#be75ef66':'#67d1ff6e'):desert?'#ffc47425':'#ebb36d39');
+    c.fillStyle=desert?'#583c36':'#243143';
+    c.fillRect(p.x-5,p.y-3,11,9);
+    c.fillStyle=city?'#aadff7':'#f8be78';
+    c.fillRect(p.x-4,p.y-3,8,3);
+    if(pal.scenery==='mountain') {
+      const wet=t.sampleAtS(s+17,side*(half-24));
+      lightPool(c,wet.x,wet.y,39,'#84c9d42e');
+      for(let j=0;j<19;j++){
+        const q=t.sampleAtS(s+j*2.2,side*(half-8-j*1.6));
+        c.fillStyle=j%4?'#a1d4dc52':'#ffdfaaaa';
+        c.fillRect(q.x-rng.next()*13,q.y,4+rng.next()*21,1.4);
       }
     }
-    if (near) continue;
-
-    if (pal.scenery === 'city') {
-      const w = rng.range(48, 125);
-      const h = rng.range(48, 125);
-      ctx.fillStyle = '#0F172A';
-      ctx.fillRect(x - w / 2, y - h / 2, w, h);
-      ctx.strokeStyle = rng.chance(0.5) ? pal.accent : pal.secondary;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x - w / 2 + 2, y - h / 2 + 2, w - 4, h - 4);
-      ctx.globalAlpha = 1;
-    } else if (pal.scenery === 'desert') {
-      if (rng.chance(0.45)) {
-        // Mesa rock
-        ctx.fillStyle = '#A14624';
-        ctx.beginPath();
-        ctx.ellipse(x, y, rng.range(26, 56), rng.range(18, 38), rng.range(0, 3), 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Cactus
-        ctx.fillStyle = '#15803D';
-        ctx.beginPath();
-        ctx.arc(x, y, 7, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillRect(x - 10, y - 3, 20, 5);
-      }
-    } else {
-      // Mountain pine cluster / cliff rocks
-      ctx.fillStyle = '#064E3B';
-      const r = rng.range(14, 28);
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#10B981';
-      ctx.globalAlpha = 0.35;
-      ctx.beginPath();
-      ctx.arc(x - 3, y - 3, r * 0.55, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
   }
+}
+
+function paintCorner(c,t,corner) {
+  const side=Math.sign(corner.curvature), half=t.width/2;
+  const city=t.palette.scenery==='city';
+  for(let n=0;n<14;n++){
+    const s=corner.s-142+n*17;
+    const near=t.sampleAtS(s,-side*(half+20));
+    const far=t.sampleAtS(s-16,-side*(half+36));
+    c.beginPath(); c.moveTo(near.x,near.y); c.lineTo(far.x,far.y);
+    stroke(c,city?'#9768948c':'#ccc3a46e',5);
+  }
+  for(const off of [-6,6]){
+    ribbon(c,t,side*half*.38+off,3.6,'#0c172421',corner.s-120,corner.s+98);
+  }
+  for(let n=-5;n<=5;n++){
+    const from=corner.s+n*17;
+    ribbon(c,t,side*(half+5),10,n%2?'#e4dfcf':city?'#ef5f8e':'#c75548',from,from+17);
+  }
+  const shoulder=-side*(half+15);
+  ribbon(c,t,shoulder,7,'#18283a',corner.s-155,corner.s+126);
+  c.save();
+  if(city){c.shadowColor='#ac62ff';c.shadowBlur=8}
+  ribbon(c,t,shoulder,3,city?'#e2a8ff':'#dca268',corner.s-155,corner.s+126);
+  c.restore();
+  for(let n=-4;n<=4;n++) {
+    const p=t.sampleAtS(corner.s+n*30,shoulder);
+    c.fillStyle=city?'#edccff':'#ffe7a2'; c.fillRect(p.x-2,p.y-2,4,4);
+  }
+  for(const [ahead,mark,color] of [[222,'100','#ffc370'],[121,'50','#f27c68']]){
+    atTrack(c,t,corner.s-ahead,-side*(half+33),p=>{
+      if(Math.cos(p.angle)<0)c.rotate(Math.PI);
+      c.fillStyle='#1c2131'; c.fillRect(-18,-10,36,21);
+      c.fillStyle=color; c.fillRect(-18,-10,4,21);
+      c.fillStyle='#fcf1dc'; c.font='900 15px monospace'; c.textAlign='center';
+      c.fillText(mark,2,6);
+    });
+  }
+  for(let i=0;i<3;i++) {
+    atTrack(c,t,corner.s-177+i*18,-side*half*.48,()=>{
+      c.beginPath(); c.moveTo(-6,-13); c.lineTo(3,0); c.lineTo(-6,13);
+      stroke(c,'#ffcc84ed',5);
+    });
+  }
+}
+
+function checker(c,x,y,rows,cols,w,h) {
+  c.fillStyle='#101720'; c.fillRect(x,y,rows*w,cols*h);
+  c.fillStyle='#fffcf0';
+  for(let r=0;r<rows;r++) for(let j=0;j<cols;j++) {
+    if((r+j)%2===0) c.fillRect(x+r*w,y+j*h,w+.2,h+.2);
+  }
+}
+
+function paintFinish(c,t) {
+  const half=t.width/2, size=t.width/12;
+  for(let i=0;i<6;i++) {
+    const {s,d}=getGridSlot(t,i);
+    atTrack(c,t,s,d,()=>{
+      c.beginPath(); c.moveTo(-16,-13); c.lineTo(19,-13); c.lineTo(19,13); c.lineTo(-16,13);
+      stroke(c,'#e0e5e4c7',2.1);
+      c.fillStyle='#d9dedc'; c.font='bold 10px monospace'; c.textAlign='right';
+      c.fillText('P'+(i+1),-20,4);
+    });
+  }
+  atTrack(c,t,0,0,()=>{
+    checker(c,-size*1.5,-half,3,12,size,size);
+    const lamp=t.palette.scenery==='city'?'#8deedb':'#ffdd8d';
+    for(const side of [-1,1]) {
+      c.save(); c.translate(0,side*(half+25));
+      for (const foot of [-41,34]) {
+        c.fillStyle='#33465b'; c.fillRect(foot,side>0?11:-32,9,21);
+        c.fillStyle='#94b2bb'; c.fillRect(foot+1,side>0?11:-30,2,19);
+        c.fillStyle='#263143'; c.fillRect(foot-3,side>0?29:-34,16,5);
+      }
+      c.fillStyle='#131b2c'; c.fillRect(-49,-15,101,37);
+      c.fillStyle='#577084'; c.fillRect(-51,-18,102,32);
+      c.fillStyle='#202f42'; c.fillRect(-48,-15,96,26);
+      checker(c,-45,-12,3,3,6,6);
+      c.fillStyle='#faf7e3'; c.textAlign='left'; c.font='italic 900 15px sans-serif';
+      c.fillText('FINISH',-21,3,63);
+      c.shadowColor=lamp; c.shadowBlur=10;
+      c.fillStyle=lamp; c.fillRect(-48,10,96,3);
+      c.restore();
+    }
+  });
 }
 
 export function createTrackRenderer(trackModel) {
-  const staticCanvas = document.createElement('canvas');
-  staticCanvas.width = 2600;
-  staticCanvas.height = 1900;
-  const sctx = staticCanvas.getContext('2d');
-
-  const skidCanvas = document.createElement('canvas');
-  skidCanvas.width = 2600;
-  skidCanvas.height = 1900;
-  const kctx = skidCanvas.getContext('2d');
-
-  const pal = trackModel.palette;
-  const pts = trackModel.points;
-  const halfW = trackModel.width * 0.5;
-  const outerHalf = halfW + trackModel.curbWidth;
-
-  drawScenery(sctx, trackModel);
-
-  // Outer barrier shadow/rim
-  traceClosedOffsetPath(sctx, pts, 0);
-  sctx.lineJoin = 'round';
-  sctx.lineCap = 'round';
-  sctx.strokeStyle = '#020617';
-  sctx.lineWidth = (outerHalf + 8) * 2;
-  sctx.stroke();
-
-  // Alternating curb blocks
-  sctx.lineCap = 'butt';
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % pts.length];
-    sctx.strokeStyle = Math.floor(i / 2) % 2 === 0 ? pal.curbA : pal.curbB;
-    sctx.lineWidth = outerHalf * 2;
-    sctx.beginPath();
-    sctx.moveTo(a.x, a.y);
-    sctx.lineTo(b.x, b.y);
-    sctx.stroke();
-  }
-
-  // Main road surface
-  traceClosedOffsetPath(sctx, pts, 0);
-  sctx.strokeStyle = pal.road;
-  sctx.lineWidth = trackModel.width;
-  sctx.stroke();
-
-  // Road edges
-  sctx.strokeStyle = pal.roadEdge;
-  sctx.lineWidth = 3;
-  traceClosedOffsetPath(sctx, pts, -halfW + 3);
-  sctx.stroke();
-  traceClosedOffsetPath(sctx, pts, halfW - 3);
-  sctx.stroke();
-
-  // Dashed centerline
-  sctx.save();
-  sctx.setLineDash([22, 22]);
-  sctx.strokeStyle = pal.centerline;
-  sctx.lineWidth = 3;
-  traceClosedOffsetPath(sctx, pts, 0);
-  sctx.stroke();
-  sctx.restore();
-
-  // Roadside lamps / pylons
-  for (let i = 0; i < pts.length; i += 14) {
-    const p = pts[i];
-    const side = (i / 14) % 2 === 0 ? 1 : -1;
-    const lx = p.x + p.nx * (outerHalf + 18) * side;
-    const ly = p.y + p.ny * (outerHalf + 18) * side;
-    sctx.fillStyle = pal.scenery === 'mountain' ? '#F59E0B' : pal.accent;
-    sctx.beginPath();
-    sctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
-    sctx.fill();
-  }
-
-  // Checkered start/finish line + gantry at s = 0
-  const sf = trackModel.sampleAtS(0, 0);
-  sctx.save();
-  sctx.translate(sf.x, sf.y);
-  sctx.rotate(sf.angle);
-  const rows = 2;
-  const cols = 10;
-  const cellW = 10;
-  const cellH = trackModel.width / cols;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      sctx.fillStyle = (r + c) % 2 === 0 ? '#F8FAFC' : '#0F172A';
-      sctx.fillRect(-cellW + r * cellW, -halfW + c * cellH, cellW, cellH);
-    }
-  }
-  // Overhead start gantry bar
-  sctx.fillStyle = pal.accent;
-  sctx.fillRect(-4, -halfW - 10, 8, 12);
-  sctx.fillRect(-4, halfW - 2, 8, 12);
-  sctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-  sctx.fillRect(-6, -halfW, 12, trackModel.width);
-  sctx.strokeStyle = pal.accent;
-  sctx.lineWidth = 2;
-  sctx.strokeRect(-6, -halfW, 12, trackModel.width);
-  sctx.restore();
-
-  function addSkidmark(car) {
-    if (!car || (!car.drifting && car.wallHitTimer <= 0)) return;
-    const cos = Math.cos(car.angle + car.visualSlipAngle);
-    const sin = Math.sin(car.angle + car.visualSlipAngle);
-    const rx = -sin;
-    const ry = cos;
-    const bx = car.x - cos * 14;
-    const by = car.y - sin * 14;
-    kctx.fillStyle = car.driftTier >= 2 ? 'rgba(15, 23, 42, 0.48)' : 'rgba(15, 23, 42, 0.32)';
-    kctx.beginPath();
-    kctx.arc(bx + rx * 8, by + ry * 8, 2.8, 0, Math.PI * 2);
-    kctx.arc(bx - rx * 8, by - ry * 8, 2.8, 0, Math.PI * 2);
-    kctx.fill();
-  }
-
-  function drawPuddles(ctx, weather) {
-    const puddles = trackModel.puddles || [];
-    for (let i = 0; i < puddles.length; i++) {
-      const p = puddles[i];
-      if (p.rainOnly && weather !== 'rain') continue;
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y, p.radius, p.radius * 0.78, 0.3, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
-      ctx.stroke();
+  const base=document.createElement('canvas');
+  const pad=530;
+  base.width=2600+pad*2; base.height=1900+pad*2;
+  const c=base.getContext('2d');
+  c.translate(pad,pad);
+  drawSceneryLandmarks(c,trackModel);
+  paintRoad(c,trackModel);
+  for(const corner of detectCorners(trackModel)) paintCorner(c,trackModel,corner);
+  paintFinish(c,trackModel);
+  function draw(ctx,weather) {
+    ctx.drawImage(base,-pad,-pad);
+    for(const p of trackModel.puddles) {
+      if(p.rainOnly && weather!=='rain') continue;
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(-.23);
+      ctx.beginPath(); ctx.ellipse(0,0,p.radius,p.radius*.47,0,0,Math.PI*2);
+      ctx.fillStyle='#8bc6cb4a'; ctx.fill();
+      ctx.clip(); ctx.fillStyle='#c3e5e55e';
+      for(let j=-3;j<4;j++) ctx.fillRect(-p.radius+Math.sin(j*4)*11,j*4,p.radius*(.6+Math.cos(j)*.45),1.25);
       ctx.restore();
     }
   }
-
-  function draw(ctx, weather) {
-    ctx.drawImage(staticCanvas, 0, 0);
-    ctx.drawImage(skidCanvas, 0, 0);
-    drawPuddles(ctx, weather);
-  }
-
-  return { draw, addSkidmark };
+  return {draw};
 }

@@ -1,10 +1,11 @@
+import { segmentsIntersect, polylineSelfIntersects, polylinesIntersect } from './trackGeometry.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -15,9 +16,6 @@ import {
   wrapAngle,
   angleDiff,
   lerpAngle,
-  segmentsIntersect,
-  polylineSelfIntersects,
-  polylinesIntersect,
 } from '../game/src/core/math.js';
 import { normalizeSeed, createRng } from '../game/src/core/rng.js';
 import {
@@ -1066,6 +1064,19 @@ test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts D
     assert.equal(urlOrCspPattern.test(text), false, `Forbidden external URL or CSP hazard in ${file}`);
   }
 
+  for (const file of allGameFiles) {
+    const source = readFileSync(file, 'utf8');
+    assert.ok(!source.includes('//'), `Unexpected double slash in ${file}`);
+    const references = file.endsWith('.js') ? source.matchAll(/(?:from\s*|import\s*\(?\s*)['"]([^'"]+)['"]/g)
+      : file.endsWith('.html') ? source.matchAll(/(?:href|src)="([^"]+)"/g) : [];
+    for (const [, specifier] of references) {
+      if (specifier.startsWith('data:')) continue;
+      assert.match(specifier, /^\.\.?\//);
+      const dest = resolve(dirname(file), specifier);
+      assert.ok(!relative(GAME_ROOT, dest).startsWith('..') && statSync(dest).isFile(), specifier);
+    }
+  }
+
   // 4. Two-run node main.ts determinism & <= 1.5 MiB cap in tmpdir
   const out1 = mkdtempSync(join(tmpdir(), 'm1-dossier-1-'));
   const out2 = mkdtempSync(join(tmpdir(), 'm1-dossier-2-'));
@@ -1088,6 +1099,11 @@ test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts D
 
     const parsed = JSON.parse(buf1.toString('utf8'));
     assert.equal(parsed.schema, 'makefun/dossier/v1');
+    assert.doesNotMatch(parsed.text, /source left out|lines not shown/);
+    for (const file of allGameFiles) {
+      const heading = '### game/' + relative(GAME_ROOT, file) + ' (';
+      assert.ok(parsed.text.includes(heading), heading);
+    }
     assert.ok(statSync(join(out1, 'game', 'index.html')).isFile());
   } finally {
     rmSync(out1, { recursive: true, force: true });

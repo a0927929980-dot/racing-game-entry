@@ -1,27 +1,23 @@
-import { getItemDef } from '../data/items.js';
-
 export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
   if (!powerups) return;
 
-  // 1. Item boxes
-  for (let i = 0; i < powerups.boxes.length; i++) {
-    const b = powerups.boxes[i];
+  for (const b of powerups.boxes) {
     if (!b.active) continue;
     ctx.save();
     ctx.translate(b.x, b.y);
-    ctx.rotate(timeSec * 1.8 + b.id * 0.6);
+    ctx.rotate(Math.PI / 4);
     const pulse = 1 + Math.sin(timeSec * 5 + b.id) * 0.08;
     ctx.scale(pulse, pulse);
 
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.25)';
-    ctx.strokeStyle = '#38BDF8';
+    ctx.fillStyle = '#15394c';
+    ctx.strokeStyle = '#52f5eb';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.roundRect(-13, -13, 26, 26, 5);
     ctx.fill();
     ctx.stroke();
 
-    ctx.rotate(-(timeSec * 1.8 + b.id * 0.6));
+    ctx.rotate(-Math.PI / 4);
     ctx.fillStyle = '#FACC15';
     ctx.font = '900 16px system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -30,9 +26,7 @@ export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
     ctx.restore();
   }
 
-  // 2. Hazards (banana peels & oil slicks)
-  for (let i = 0; i < powerups.hazards.length; i++) {
-    const h = powerups.hazards[i];
+  for (const h of powerups.hazards) {
     ctx.save();
     ctx.translate(h.x, h.y);
     if (h.type === 'banana') {
@@ -56,9 +50,7 @@ export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
     ctx.restore();
   }
 
-  // 3. Magnet energy arcs
-  for (let i = 0; i < powerups.magnetArcs.length; i++) {
-    const arc = powerups.magnetArcs[i];
+  for (const arc of powerups.magnetArcs) {
     ctx.save();
     ctx.strokeStyle = '#EC4899';
     ctx.lineWidth = 2.5;
@@ -71,9 +63,7 @@ export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
     ctx.restore();
   }
 
-  // 4. Active car buff auras (shield hex ring, phantom glow)
-  for (let i = 0; i < racers.length; i++) {
-    const c = racers[i];
+  for (const c of racers) {
     if (c.shieldTimer > 0) {
       ctx.save();
       ctx.translate(c.x, c.y);
@@ -96,13 +86,13 @@ export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
     }
   }
 
-  // 5. Projectiles (homing missile + target reticle)
-  for (let i = 0; i < powerups.projectiles.length; i++) {
-    const m = powerups.projectiles[i];
+  for (const m of powerups.projectiles) {
     ctx.save();
     ctx.translate(m.x, m.y);
     ctx.rotate(m.angle);
-    ctx.fillStyle = '#EF4444';
+    ctx.fillStyle = '#ffce59';
+    ctx.beginPath(); ctx.moveTo(-6,-3); ctx.lineTo(-32,0); ctx.lineTo(-6,3); ctx.fill();
+    ctx.fillStyle = '#fff0d2';
     ctx.beginPath();
     ctx.moveTo(14, 0);
     ctx.lineTo(-9, -6);
@@ -123,16 +113,15 @@ export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
         ctx.strokeStyle = '#EF4444';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(target.x, target.y, 26 + Math.sin(timeSec * 12) * 3, 0, Math.PI * 2);
+        ctx.setLineDash([12, 6]);
+        ctx.arc(target.x, target.y, 32, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
     }
   }
 
-  // 6. Transient FX rings (EMP shockwave, hit burst, shield break)
-  for (let i = 0; i < powerups.fxEvents.length; i++) {
-    const fx = powerups.fxEvents[i];
+  for (const fx of powerups.fxEvents) {
     const progress = 1 - fx.timer / Math.max(0.01, fx.maxTimer);
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - progress);
@@ -145,10 +134,10 @@ export function drawWorldPowerups(ctx, powerups, racers, timeSec) {
   }
 }
 
-export function drawWeatherOverlay(ctx, weather, racers, camera, width, height, timeSec) {
+export function drawWeatherOverlay(ctx, weather, width, height, timeSec) {
   if (weather === 'rain') {
     ctx.save();
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.04)';
     ctx.fillRect(0, 0, width, height);
     ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
     ctx.lineWidth = 1.4;
@@ -161,36 +150,7 @@ export function drawWeatherOverlay(ctx, weather, racers, camera, width, height, 
     }
     ctx.stroke();
     ctx.restore();
-  } else if (weather === 'night') {
-    // Subtle dark atmosphere + warm dual headlight cones per car
-    ctx.save();
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
-    ctx.fillRect(0, 0, width, height);
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < racers.length; i++) {
-      const c = racers[i];
-      const sx = (c.x - camera.x) * camera.zoom + width * 0.5;
-      const sy = (c.y - camera.y) * camera.zoom + height * 0.5;
-      if (sx < -220 || sx > width + 220 || sy < -220 || sy > height + 220) continue;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(c.angle + (c.visualSlipAngle || 0));
-      const grad = ctx.createRadialGradient(18, 0, 4, 150, 0, 170);
-      grad.addColorStop(0, 'rgba(254, 240, 138, 0.34)');
-      grad.addColorStop(1, 'rgba(254, 240, 138, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(14, -9);
-      ctx.lineTo(185 * camera.zoom, -62 * camera.zoom);
-      ctx.lineTo(185 * camera.zoom, 62 * camera.zoom);
-      ctx.lineTo(14, 9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.restore();
-  } else {
-    // Sunny warm highlight
+  } else if (weather === 'sunny') {
     const grad = ctx.createLinearGradient(0, 0, width * 0.4, height * 0.4);
     grad.addColorStop(0, 'rgba(253, 224, 71, 0.12)');
     grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
@@ -199,6 +159,19 @@ export function drawWeatherOverlay(ctx, weather, racers, camera, width, height, 
   }
 }
 
-export function getItemBadgeMeta(itemId) {
-  return getItemDef(itemId);
+export function drawHeadlights(ctx, cars) {
+  for (const car of cars) {
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(car.angle + (car.visualSlipAngle || 0));
+    for (const y of [-8,8]) {
+      ctx.save(); ctx.translate(20,y); ctx.rotate(y * 0.013); ctx.scale(1,0.24);
+      const light = ctx.createRadialGradient(2,0,2,64,0,70);
+      light.addColorStop(0,'#eeffe746'); light.addColorStop(0.46,'#dbeeff24'); light.addColorStop(1,'#bbdeff00');
+      ctx.fillStyle = light;
+      ctx.fillRect(0,-75,140,150);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 }

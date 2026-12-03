@@ -18,83 +18,12 @@ function finiteOr(v, fallback = 0) {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 
-function normalizeS(s, totalLength) {
-  let ws = ((s % totalLength) + totalLength) % totalLength;
-  if (ws === 0) ws = 0;
-  return ws;
-}
-
-function circularDs(s1, s2, totalLength) {
-  const diff = Math.abs(normalizeS(s1 - s2, totalLength));
-  return Math.min(diff, totalLength - diff);
-}
-
-function projectLocalAroundS(trackModel, x, y, centerS, halfWindow) {
-  const totalLength = trackModel?.totalLength;
-  if (!Number.isFinite(totalLength) || totalLength <= 0 || typeof trackModel.sampleAtS !== 'function') {
-    return null;
-  }
-  const span = Math.min(halfWindow, totalLength * 0.4);
-  const steps = Math.max(16, Math.ceil((span * 2) / 10));
-  const stepS = (span * 2) / steps;
-
-  let bestS = normalizeS(centerS, totalLength);
-  let bestDistSq = Infinity;
-  for (let i = 0; i <= steps; i++) {
-    const sCand = normalizeS(centerS - span + i * stepS, totalLength);
-    const pt = trackModel.sampleAtS(sCand, 0);
-    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
-    const dx = x - pt.x;
-    const dy = y - pt.y;
-    const dSq = dx * dx + dy * dy;
-    if (dSq < bestDistSq) {
-      bestDistSq = dSq;
-      bestS = sCand;
-    }
-  }
-
-  let s = bestS;
-  let sCand = bestS;
-  let d = 0;
-  let tangentAngle = 0;
-  let bestAbsDotT = Infinity;
-  const maxStep = Number.isFinite(trackModel.ds) && trackModel.ds > 0 ? trackModel.ds : 25;
-  for (let iter = 0; iter < 16; iter++) {
-    const c = trackModel.sampleAtS(sCand, 0);
-    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) break;
-    const dx = x - c.x;
-    const dy = y - c.y;
-    const dCand = dx * c.nx + dy * c.ny;
-    const dotT = dx * c.tx + dy * c.ty;
-    const absDotT = Math.abs(dotT);
-    if (absDotT > bestAbsDotT) break;
-    bestAbsDotT = absDotT;
-    s = sCand;
-    d = dCand;
-    tangentAngle = Number.isFinite(c.angle) ? c.angle : tangentAngle;
-    if (absDotT < 1e-4) break;
-    const denom = Math.max(0.1, 1 - (Number.isFinite(c.curvature) ? c.curvature : 0) * dCand);
-    const step = clamp(dotT / denom, -maxStep, maxStep);
-    sCand = normalizeS(sCand + step, totalLength);
-  }
-
-  const width = Number.isFinite(trackModel.width) && trackModel.width > 0 ? trackModel.width : 150;
-  const curbWidth = Number.isFinite(trackModel.curbWidth) && trackModel.curbWidth >= 0 ? trackModel.curbWidth : 14;
-  const halfW = width * 0.5;
-  const absD = Math.abs(d);
-  const lutCount = Array.isArray(trackModel.points) ? trackModel.points.length : 0;
-  const ds = Number.isFinite(trackModel.ds) && trackModel.ds > 0 ? trackModel.ds : 0;
-  const idx = lutCount > 0 && ds > 0 ? Math.floor(s / ds) % lutCount : 0;
-
-  return {
-    s,
-    d,
-    idx,
-    tangentAngle,
-    onTrack: absD <= halfW,
-    onCurb: absD > halfW && absD <= halfW + curbWidth,
-    offTrack: absD > halfW + curbWidth,
-  };
+function roadPosition(car, track, barrier) {
+  if (!track) return null;
+  const index = Math.floor(car.s / track.ds);
+  const center = track.sampleAtS(car.s);
+  const local = Math.hypot(car.x - center.x, car.y - center.y) < barrier + 50;
+  return track.project(car.x, car.y, local ? index : null, local);
 }
 
 function sanitizeAxis(v, min, max) {
@@ -103,53 +32,8 @@ function sanitizeAxis(v, min, max) {
   return 0;
 }
 
-function sanitizeWeather(weather, trackModel) {
-  if (typeof weather === 'string' && VALID_WEATHERS.has(weather)) {
-    return weather;
-  }
-  const trackDefault = trackModel && typeof trackModel === 'object' ? trackModel.defaultWeather : null;
-  if (typeof trackDefault === 'string' && VALID_WEATHERS.has(trackDefault)) {
-    return trackDefault;
-  }
-  return 'sunny';
-}
-
-function sanitizeCarNumerics(car) {
-  car.x = finiteOr(car.x, 0);
-  car.y = finiteOr(car.y, 0);
-  car.vx = finiteOr(car.vx, 0);
-  car.vy = finiteOr(car.vy, 0);
-  car.angle = wrapAngle(finiteOr(car.angle, 0));
-  car.speed = finiteOr(car.speed, 0);
-  car.steerAngle = clamp(finiteOr(car.steerAngle, 0), -1, 1);
-
-  car.drifting = Boolean(car.drifting);
-  car.driftDir = car.driftDir === 1 || car.driftDir === -1 ? car.driftDir : 0;
-  car.driftTime = Math.max(0, finiteOr(car.driftTime, 0));
-  car.driftTier = Number.isInteger(car.driftTier) ? clamp(car.driftTier, 0, 3) : 0;
-  car.driftScore = Math.max(0, finiteOr(car.driftScore, 0));
-  car.bankedDriftScore = Math.max(0, finiteOr(car.bankedDriftScore, 0));
-
-  car.nitro = clamp(finiteOr(car.nitro, 0), 0, 100);
-  car.nitroActive = Boolean(car.nitroActive);
-
-  car.shieldTimer = Math.max(0, finiteOr(car.shieldTimer, 0));
-  car.phantomTimer = Math.max(0, finiteOr(car.phantomTimer, 0));
-  car.magnetTimer = Math.max(0, finiteOr(car.magnetTimer, 0));
-  car.spinTimer = Math.max(0, finiteOr(car.spinTimer, 0));
-  car.slowTimer = Math.max(0, finiteOr(car.slowTimer, 0));
-  car.miniTurboTimer = Math.max(0, finiteOr(car.miniTurboTimer, 0));
-  car.miniTurboTier = Number.isInteger(car.miniTurboTier) ? clamp(car.miniTurboTier, 0, 3) : 0;
-  car.boostTimer = Math.max(0, finiteOr(car.boostTimer, 0));
-  car.slowMult = clamp(finiteOr(car.slowMult, 1), 0.25, 1);
-  car.wobbleTimer = Math.max(0, finiteOr(car.wobbleTimer, 0));
-  car.wallHitTimer = Math.max(0, finiteOr(car.wallHitTimer, 0));
-  car.visualSlipAngle = finiteOr(car.visualSlipAngle, 0);
-
-  car.trackIdx = Number.isInteger(car.trackIdx) && car.trackIdx >= 0 ? car.trackIdx : 0;
-  car.s = finiteOr(car.s, 0);
-  car.d = finiteOr(car.d, 0);
-}
+const timers = ['shieldTimer', 'phantomTimer', 'magnetTimer', 'spinTimer', 'slowTimer', 'miniTurboTimer',
+  'boostTimer', 'wobbleTimer', 'wallHitTimer', 'contactTimer', 'cornerEntryBonus', 'cornerSetup'];
 
 function clearUnbankedDrift(car) {
   car.drifting = false;
@@ -172,11 +56,11 @@ export function createCarState(options = {}) {
     name,
     isPlayer,
     carDefId: carDef.id,
-    x: finiteOr(src.x, 0),
-    y: finiteOr(src.y, 0),
+    x: finiteOr(src.x),
+    y: finiteOr(src.y),
     vx: 0,
     vy: 0,
-    angle: wrapAngle(finiteOr(src.angle, 0)),
+    angle: wrapAngle(finiteOr(src.angle)),
     speed: 0,
     steerAngle: 0,
     drifting: false,
@@ -203,8 +87,8 @@ export function createCarState(options = {}) {
     totalProgress: 0,
     rank: 1,
     trackIdx: 0,
-    s: finiteOr(src.s, 0),
-    d: finiteOr(src.d, 0),
+    s: finiteOr(src.s),
+    d: finiteOr(src.d),
     gridIndex: Number.isInteger(src.gridIndex) && src.gridIndex >= 0 ? src.gridIndex : 0,
     miniTurboTimer: 0,
     miniTurboTier: 0,
@@ -212,6 +96,9 @@ export function createCarState(options = {}) {
     slowMult: 1,
     wobbleTimer: 0,
     wallHitTimer: 0,
+    contactTimer: 0, contactSide: 0,
+    cornerSetup: 0, cornerEntryBonus: 0,
+    paceAssist: 1,
     surface: 'track',
     inPuddle: false,
     visualSlipAngle: 0,
@@ -219,18 +106,16 @@ export function createCarState(options = {}) {
   };
 }
 
-export function stepCarPhysics(carState, input, trackModel, weather, upgrades, dt) {
-  if (carState === null || typeof carState !== 'object' || Array.isArray(carState)) {
-    return carState;
+export function stepCarPhysics(car, input, trackModel, weather, upgrades, dt) {
+  if (car === null || typeof car !== 'object' || Array.isArray(car)) {
+    return car;
   }
 
-  sanitizeCarNumerics(carState);
-  const safeDt = typeof dt === 'number' && Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
-  const activeWeather = sanitizeWeather(weather, trackModel);
-  carState.weather = activeWeather;
-
+  const safeDt = clamp(finiteOr(dt), 0, 0.05);
+  const activeWeather = VALID_WEATHERS.has(weather) ? weather : trackModel?.defaultWeather || 'sunny';
+  car.weather = activeWeather;
   if (safeDt === 0) {
-    return carState;
+    return car;
   }
 
   const inObj = input !== null && typeof input === 'object' ? input : {};
@@ -240,94 +125,44 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
   const driftBtn = Boolean(inObj.drift);
   const nitroBtn = Boolean(inObj.nitro);
 
-  const eff = getEffectiveCarStats(carState.carDefId, upgrades);
+  const eff = getEffectiveCarStats(car.carDefId, upgrades);
   const phys = eff.physics;
   const surfRed = eff.effects.surfacePenaltyReduction;
 
-  // Decrement active timers.
-  carState.shieldTimer = Math.max(0, carState.shieldTimer - safeDt);
-  carState.phantomTimer = Math.max(0, carState.phantomTimer - safeDt);
-  carState.magnetTimer = Math.max(0, carState.magnetTimer - safeDt);
-  carState.spinTimer = Math.max(0, carState.spinTimer - safeDt);
-  carState.slowTimer = Math.max(0, carState.slowTimer - safeDt);
-  carState.miniTurboTimer = Math.max(0, carState.miniTurboTimer - safeDt);
-  carState.boostTimer = Math.max(0, carState.boostTimer - safeDt);
-  carState.wobbleTimer = Math.max(0, carState.wobbleTimer - safeDt);
-  carState.wallHitTimer = Math.max(0, carState.wallHitTimer - safeDt);
+  for (const timer of timers) car[timer] = Math.max(0, finiteOr(car[timer]) - safeDt);
 
-  if (carState.miniTurboTimer === 0) {
-    carState.miniTurboTier = 0;
+  if (car.miniTurboTimer === 0) {
+    car.miniTurboTier = 0;
   }
-  if (carState.slowTimer === 0) {
-    carState.slowMult = 1;
+  if (car.slowTimer === 0) {
+    car.slowMult = 1;
   }
-  if (carState.magnetTimer > 0) {
-    carState.nitro = clamp(carState.nitro + 6 * safeDt, 0, 100);
+  if (car.magnetTimer > 0) {
+    car.nitro = clamp(car.nitro + 6 * safeDt, 0, 100);
   }
 
-  // Pre-step track surface & puddle detection.
-  const hasTrack = trackModel !== null && typeof trackModel === 'object' && typeof trackModel.project === 'function';
-  const trackWidth = hasTrack && Number.isFinite(trackModel.width) && trackModel.width > 0 ? trackModel.width : 150;
-  const curbWidth = hasTrack && Number.isFinite(trackModel.curbWidth) && trackModel.curbWidth >= 0 ? trackModel.curbWidth : 14;
-  const barrierAbsD = trackWidth * 0.5 + curbWidth + 6;
-  const trackTotalLen = hasTrack && Number.isFinite(trackModel.totalLength) && trackModel.totalLength > 0 ? trackModel.totalLength : 0;
-
-  let proj = null;
-  if (hasTrack) {
-    const prevS = carState.s;
-    proj = trackModel.project(carState.x, carState.y, carState.trackIdx);
-    if (
-      proj &&
-      Number.isFinite(proj.s) &&
-      trackTotalLen > 0 &&
-      typeof trackModel.sampleAtS === 'function' &&
-      circularDs(proj.s, prevS, trackTotalLen) > 200
-    ) {
-      const prevPt = trackModel.sampleAtS(prevS, 0);
-      if (prevPt && Number.isFinite(prevPt.x) && Number.isFinite(prevPt.y)) {
-        const distToPrevS = Math.hypot(carState.x - prevPt.x, carState.y - prevPt.y);
-        if (distToPrevS <= barrierAbsD + 40) {
-          const localPre = projectLocalAroundS(trackModel, carState.x, carState.y, prevS, 200);
-          if (localPre && Number.isFinite(localPre.s) && Number.isFinite(localPre.d)) {
-            proj = localPre;
-          }
-        }
-      }
-    }
-    if (proj && Number.isFinite(proj.s) && Number.isFinite(proj.d)) {
-      carState.s = proj.s;
-      carState.d = proj.d;
-      if (Number.isInteger(proj.idx) && proj.idx >= 0) {
-        carState.trackIdx = proj.idx;
-      }
-    }
+  const hasTrack = Boolean(trackModel?.project);
+  const barrierAbsD = (trackModel?.width || 150) * 0.5 + (trackModel?.curbWidth || 14) + 6;
+  const proj = roadPosition(car, trackModel, barrierAbsD);
+  if (proj) {
+    car.s = proj.s;
+    car.d = proj.d;
+    car.trackIdx = proj.idx;
   }
 
-  let inPuddle = false;
-  if (hasTrack && carState.phantomTimer <= 0 && Array.isArray(trackModel.puddles)) {
-    for (let i = 0; i < trackModel.puddles.length; i++) {
-      const p = trackModel.puddles[i];
-      if (!p || (p.rainOnly && activeWeather !== 'rain')) continue;
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.radius)) continue;
-      const dx = carState.x - p.x;
-      const dy = carState.y - p.y;
-      if (dx * dx + dy * dy <= p.radius * p.radius) {
-        inPuddle = true;
-        break;
-      }
-    }
-  }
-  carState.inPuddle = inPuddle;
+  const inPuddle = !car.phantomTimer && trackModel?.puddles.some(p =>
+    (!p.rainOnly || activeWeather === 'rain') && Math.hypot(car.x - p.x, car.y - p.y) < p.radius);
+  car.inPuddle = Boolean(inPuddle);
 
   const baseSurface = proj?.offTrack ? 'offroad' : proj?.onCurb ? 'curb' : 'track';
-  carState.surface = inPuddle ? 'puddle' : baseSurface;
+  car.surface = inPuddle ? 'puddle' : baseSurface;
 
   const weatherGripMult =
     activeWeather === 'rain' ? 1 - 0.20 * (1 - surfRed) : activeWeather === 'night' ? 0.97 : 1.0;
   const weatherSpeedMult = activeWeather === 'rain' ? 0.96 : 1.0;
   const weatherBrakeMult = activeWeather === 'rain' ? 0.90 : 1.0;
 
-  const trackGrip = hasTrack && Number.isFinite(trackModel.surfaceGrip) ? trackModel.surfaceGrip : 1.0;
+  const trackGrip = trackModel?.surfaceGrip ?? 1;
   let surfaceGrip = trackGrip;
   let surfaceMaxSpeedMult = 1.0;
   let surfaceDrag = 0.35;
@@ -338,8 +173,8 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
     surfaceDrag = 0.55;
   } else if (baseSurface === 'offroad') {
     const r = phys.offroadResist;
-    const oDrag = hasTrack && Number.isFinite(trackModel.offroadDrag) ? trackModel.offroadDrag : 0.5;
-    const oGrip = hasTrack && Number.isFinite(trackModel.offroadGrip) ? trackModel.offroadGrip : 0.55;
+    const oDrag = trackModel?.offroadDrag ?? 0.5;
+    const oGrip = trackModel?.offroadGrip ?? 0.55;
     surfaceMaxSpeedMult = 1 - (0.36 + 0.14 * oDrag) * (1 - r);
     surfaceDrag = 0.35 + oDrag * 2.2 * (1 - r);
     surfaceGrip = lerp(oGrip, trackGrip, r * 0.6);
@@ -351,145 +186,139 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
     surfaceDrag += 0.95;
   }
 
-  // Nitro state machine.
-  if (carState.spinTimer > 0) {
-    carState.nitroActive = false;
-  } else if (carState.nitroActive) {
-    carState.nitroActive = nitroBtn && carState.nitro > 0;
-  } else if (nitroBtn && carState.nitro >= NITRO_IGNITE_THRESHOLD) {
-    carState.nitroActive = true;
-  }
+  car.nitroActive = !car.spinTimer && nitroBtn &&
+    (car.nitroActive ? car.nitro > 0 : car.nitro >= NITRO_IGNITE_THRESHOLD);
 
-  if (carState.nitroActive) {
-    carState.nitro = Math.max(0, carState.nitro - (28 / phys.nitroEfficiency) * safeDt);
-    if (carState.nitro === 0) {
-      carState.nitroActive = false;
+  if (car.nitroActive) {
+    car.nitro = Math.max(0, car.nitro - (28 / phys.nitroEfficiency) * safeDt);
+    if (car.nitro === 0) {
+      car.nitroActive = false;
     }
   }
 
-  // Heading decomposition before steering.
-  let hx = Math.cos(carState.angle);
-  let hy = Math.sin(carState.angle);
-  const vForwardPre = carState.vx * hx + carState.vy * hy;
+  let hx = Math.cos(car.angle);
+  let hy = Math.sin(car.angle);
+  const vForwardPre = car.vx * hx + car.vy * hy;
 
-  // Spin override vs 3-tier drift state machine.
   let effThrottle = throttle;
   let effBrake = brake;
   let effSteer = steer;
   let mtKickTier = 0;
 
-  if (carState.spinTimer > 0) {
-    clearUnbankedDrift(carState);
-    carState.angle = wrapAngle(carState.angle + 10.0 * safeDt);
+  if (car.spinTimer > 0) {
+    clearUnbankedDrift(car);
+    if (proj) car.angle = lerpAngle(car.angle, proj.tangentAngle, 1 - Math.exp(-5 * safeDt));
     effThrottle = 0;
     effBrake = 0;
     effSteer = 0;
   } else {
-    if (!carState.drifting) {
-      if (driftBtn && Math.abs(steer) >= 0.20 && vForwardPre >= 160 && carState.surface !== 'offroad') {
-        carState.drifting = true;
-        carState.driftDir = steer > 0 ? 1 : -1;
-        carState.driftTime = 0;
-        carState.driftTier = 0;
-        carState.driftScore = 0;
+    if (!car.drifting) {
+      if (driftBtn && Math.abs(steer) >= 0.20 && vForwardPre >= 160 && car.surface !== 'offroad') {
+        car.drifting = true;
+        car.driftDir = steer > 0 ? 1 : -1;
+        car.driftTime = 0;
+        car.driftTier = 0;
+        car.driftScore = 0;
       }
-    } else if (carState.speed < 110 || vForwardPre < 60) {
-      clearUnbankedDrift(carState);
+    } else if (car.speed < 110 || vForwardPre < 60) {
+      clearUnbankedDrift(car);
     } else if (driftBtn) {
-      carState.driftTime += safeDt;
-      if (carState.driftTime >= DRIFT_TIER_TIMES[2]) {
-        carState.driftTier = 3;
-      } else if (carState.driftTime >= DRIFT_TIER_TIMES[1]) {
-        carState.driftTier = 2;
-      } else if (carState.driftTime >= DRIFT_TIER_TIMES[0]) {
-        carState.driftTier = 1;
-      } else {
-        carState.driftTier = 0;
-      }
+      car.driftTime += safeDt;
+      car.driftTier = DRIFT_TIER_TIMES.filter(threshold => car.driftTime >= threshold).length;
       const speedNorm = clamp(vForwardPre / phys.maxSpeed, 0, 1.3);
-      carState.driftScore +=
-        180 * (0.6 + 0.4 * speedNorm) * (1 + 0.35 * carState.driftTier) * phys.driftBonus * safeDt;
+      car.driftScore +=
+        180 * (0.6 + 0.4 * speedNorm) * (1 + 0.35 * car.driftTier) * phys.driftBonus * safeDt;
     } else {
-      // Clean drift exit: bank points, refill nitro, and trigger mini-turbo if tier >= 1.
-      if (carState.driftTier >= 1) {
-        const tierIdx = carState.driftTier - 1;
-        carState.bankedDriftScore += Math.round(carState.driftScore);
-        carState.nitro = clamp(
-          carState.nitro + (DRIFT_NITRO_AWARD[tierIdx] ?? 10) * phys.driftBonus,
+      if (car.driftTier >= 1) {
+        const tierIdx = car.driftTier - 1;
+        car.bankedDriftScore += Math.round(car.driftScore);
+        car.nitro = clamp(
+          car.nitro + (DRIFT_NITRO_AWARD[tierIdx] ?? 10) * phys.driftBonus,
           0,
           100,
         );
-        carState.miniTurboTier = carState.driftTier;
-        carState.miniTurboTimer = MINI_TURBO_DURATION[tierIdx] ?? 0.55;
-        mtKickTier = carState.driftTier;
+        car.miniTurboTier = car.driftTier;
+        car.miniTurboTimer = MINI_TURBO_DURATION[tierIdx] ?? 0.55;
+        mtKickTier = car.driftTier;
       }
-      clearUnbankedDrift(carState);
+      clearUnbankedDrift(car);
     }
 
-    if (carState.drifting) {
-      effSteer = carState.driftDir * (0.58 + 0.32 * (steer * carState.driftDir));
+    if (car.drifting) {
+      effSteer = 0.18 * car.driftDir + 0.82 * steer;
     }
-    if (carState.wobbleTimer > 0) {
-      effSteer = clamp(effSteer + Math.sin(carState.wobbleTimer * 18) * 0.35, -1.25, 1.25);
+    if (car.wobbleTimer > 0) {
+      effSteer = clamp(effSteer + Math.sin(car.wobbleTimer * 18) * 0.35, -1.25, 1.25);
     }
   }
 
-  carState.steerAngle = lerp(carState.steerAngle, clamp(effSteer, -1.2, 1.2) * 0.55, clamp(safeDt * 14, 0, 1));
+  car.steerAngle = lerp(car.steerAngle, clamp(effSteer, -1.2, 1.2) * 0.55, clamp(safeDt * 14, 0, 1));
 
-  if (carState.spinTimer <= 0) {
+  if (car.spinTimer <= 0) {
     const speedFactor = clamp(Math.abs(vForwardPre) / 95, 0, 1);
     const reverseSign = vForwardPre >= -10 ? 1 : -1;
     const highSpeedTaper = lerp(1.0, 0.84, clamp(Math.abs(vForwardPre) / phys.maxSpeed, 0, 1));
     const yawRate =
       effSteer *
       phys.handling *
-      (carState.drifting ? phys.driftFactor : 1.0) *
+      (car.drifting ? phys.driftFactor : 1.0) *
       speedFactor *
       highSpeedTaper *
       reverseSign;
-    carState.angle = wrapAngle(carState.angle + yawRate * safeDt);
+    car.angle = wrapAngle(car.angle + yawRate * safeDt);
   }
 
-  hx = Math.cos(carState.angle);
-  hy = Math.sin(carState.angle);
+  hx = Math.cos(car.angle);
+  hy = Math.sin(car.angle);
   const rx = -hy;
   const ry = hx;
 
-  let vFwd = carState.vx * hx + carState.vy * hy;
-  let vLat = carState.vx * rx + carState.vy * ry;
+  let vFwd = car.vx * hx + car.vy * hy;
+  let vLat = car.vx * rx + car.vy * ry;
 
-  // Lateral grip & drift slip decay.
   const effLatGrip = clamp(
     phys.lateralGrip *
       surfaceGrip *
       weatherGripMult *
-      (carState.phantomTimer > 0 ? 1.25 : 1.0) *
-      (carState.wobbleTimer > 0 ? 0.72 : 1.0),
+      (car.phantomTimer > 0 ? 1.25 : 1.0) *
+      (car.wobbleTimer > 0 ? 0.72 : 1.0),
     0.15,
     0.99,
   );
-  const kLat = (carState.drifting ? 5.2 : 14.0) * effLatGrip;
+  const kLat = (car.drifting ? 5.2 : 14.0) * effLatGrip;
   const vLatNext = vLat * Math.exp(-kLat * safeDt);
-  if (carState.drifting && effThrottle > 0) {
+  if (car.drifting && effThrottle > 0) {
     vFwd += 0.35 * (Math.abs(vLat) - Math.abs(vLatNext));
   }
   vLat = vLatNext;
 
-  // Boost & status multipliers.
-  const nitroSpeedMult = carState.nitroActive ? 1.30 : 1.0;
-  const nitroAccelMult = carState.nitroActive ? 1.40 : 1.0;
-  const mtSpeedMult = carState.miniTurboTimer > 0 ? (MINI_TURBO_SPEED_MULT[carState.miniTurboTier] ?? 1.12) : 1.0;
-  const mtAccelMult = carState.miniTurboTimer > 0 ? (MINI_TURBO_ACCEL_MULT[carState.miniTurboTier] ?? 1.20) : 1.0;
-  const itemSpeedMult = carState.boostTimer > 0 ? 1.45 : 1.0;
-  const itemAccelMult = carState.boostTimer > 0 ? 1.60 : 1.0;
+  if (hasTrack && !car.spinTimer && car.speed > 160) {
+    const here = Math.abs(trackModel.points[car.trackIdx].curvature);
+    const upcoming = Math.abs(trackModel.sampleAtS(car.s + 95).curvature);
+    if (upcoming > 0.004 && upcoming > here && (brake > 0.1 || car.drifting)) {
+      car.cornerSetup = 1.25;
+    }
+    if (car.cornerSetup > 0 && here > 0.003 && upcoming < here * 0.73 && baseSurface === 'track') {
+      car.cornerSetup = 0;
+      car.cornerEntryBonus = 0.7;
+      vFwd += 38;
+    }
+  }
+
+  const nitroSpeedMult = car.nitroActive ? 1.30 : 1.0;
+  const nitroAccelMult = car.nitroActive ? 1.40 : 1.0;
+  const mtSpeedMult = car.miniTurboTimer > 0 ? (MINI_TURBO_SPEED_MULT[car.miniTurboTier] ?? 1.12) : 1.0;
+  const mtAccelMult = car.miniTurboTimer > 0 ? (MINI_TURBO_ACCEL_MULT[car.miniTurboTier] ?? 1.20) : 1.0;
+  const itemSpeedMult = car.boostTimer > 0 ? 1.45 : 1.0;
+  const itemAccelMult = car.boostTimer > 0 ? 1.60 : 1.0;
   const statusSpeedMult =
-    (carState.magnetTimer > 0 ? 1.28 : 1.0) *
-    (carState.phantomTimer > 0 ? 1.22 : 1.0) *
-    (carState.slowTimer > 0 ? clamp(carState.slowMult, 0.25, 1.0) : 1.0) *
-    (carState.spinTimer > 0 ? 0.45 : 1.0);
+    (car.magnetTimer > 0 ? 1.28 : 1.0) *
+    (car.phantomTimer > 0 ? 1.22 : 1.0) *
+    (car.slowTimer > 0 ? clamp(car.slowMult, 0.25, 1.0) : 1.0) *
+    (car.spinTimer > 0 ? 0.45 : 1.0);
 
   const maxSpd =
-    phys.maxSpeed *
+    phys.maxSpeed * car.paceAssist * (car.cornerEntryBonus > 0 ? 1.09 : 1) *
     surfaceMaxSpeedMult *
     weatherSpeedMult *
     nitroSpeedMult *
@@ -501,8 +330,8 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
     vFwd = Math.min(maxSpd, vFwd + (MINI_TURBO_KICK[mtKickTier - 1] ?? 45));
   }
 
-  const launchBonus = carState.carDefId === 'phantom_ev' && vFwd < phys.maxSpeed * 0.45 ? 1.18 : 1.0;
-  const effAccel = phys.accel * nitroAccelMult * mtAccelMult * itemAccelMult * launchBonus;
+  const launchBonus = car.carDefId === 'phantom_ev' && vFwd < phys.maxSpeed * 0.45 ? 1.18 : 1.0;
+  const effAccel = phys.accel * nitroAccelMult * mtAccelMult * itemAccelMult * launchBonus * car.paceAssist;
 
   if (effThrottle > 0 && vFwd < maxSpd) {
     vFwd = Math.min(maxSpd, vFwd + effThrottle * effAccel * safeDt);
@@ -525,95 +354,70 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
     vFwd = lerp(vFwd, maxSpd, clamp(safeDt * 6.0, 0, 1));
   }
 
-  carState.vx = hx * vFwd + rx * vLat;
-  carState.vy = hy * vFwd + ry * vLat;
-  carState.x += carState.vx * safeDt;
-  carState.y += carState.vy * safeDt;
-  carState.visualSlipAngle = lerp(
-    carState.visualSlipAngle,
-    carState.drifting ? carState.driftDir * 0.34 : 0,
+  car.vx = hx * vFwd + rx * vLat;
+  car.vy = hy * vFwd + ry * vLat;
+  car.x += car.vx * safeDt;
+  car.y += car.vy * safeDt;
+  car.visualSlipAngle = car.spinTimer > 0 ? -car.spinTimer * 9.0 : lerp(
+    car.visualSlipAngle,
+    car.drifting ? car.driftDir * 0.34 : 0,
     clamp(safeDt * 10, 0, 1),
   );
-  carState.speed = Math.hypot(carState.vx, carState.vy);
+  car.speed = Math.hypot(car.vx, car.vy);
 
-  // Post-step track projection & outer barrier constraint.
-  if (hasTrack && typeof trackModel.sampleAtS === 'function') {
-    const preStepS = carState.s;
-    let postProj = trackModel.project(carState.x, carState.y, carState.trackIdx);
-    if (postProj && Number.isFinite(postProj.s) && Number.isFinite(postProj.d)) {
-      if (trackTotalLen > 0) {
-        const maxStepDs = Math.max(150, (Math.hypot(carState.vx, carState.vy) + 250) * safeDt * 2.5);
-        if (circularDs(postProj.s, preStepS, trackTotalLen) > maxStepDs) {
-          const localPost = projectLocalAroundS(
-            trackModel,
-            carState.x,
-            carState.y,
-            preStepS,
-            Math.max(200, maxStepDs * 1.5),
-          );
-          if (localPost && Number.isFinite(localPost.s) && Number.isFinite(localPost.d)) {
-            postProj = localPost;
-          }
-        }
+  if (hasTrack) {
+    const postProj = roadPosition(car, trackModel, barrierAbsD);
+    car.s = postProj.s;
+    car.d = postProj.d;
+    car.trackIdx = postProj.idx;
+
+    if (Math.abs(car.d) > barrierAbsD) {
+      const side = car.d >= 0 ? 1 : -1;
+      const clampedD = side * (barrierAbsD - 0.5);
+      const bp = trackModel.sampleAtS(car.s, clampedD);
+      car.x = bp.x;
+      car.y = bp.y;
+      car.d = clampedD;
+
+      const outNx = bp.nx * side;
+      const outNy = bp.ny * side;
+      const vOut = car.vx * outNx + car.vy * outNy;
+      const vTan = car.vx * bp.tx + car.vy * bp.ty;
+
+      if (vOut > 0) {
+        const scrubTan = vTan * 0.72;
+        const reboundOut = -Math.min(vOut * 0.25, 65);
+        car.vx = bp.tx * scrubTan + outNx * reboundOut;
+        car.vy = bp.ty * scrubTan + outNy * reboundOut;
+        car.angle = lerpAngle(car.angle, bp.angle, clamp(safeDt * 8.0, 0, 0.45));
+        car.wallHitTimer = 0.25;
+        car.contactSide = side;
+        car.cornerSetup = 0;
+        car.cornerEntryBonus = 0;
+      } else {
+        const scrapeDecay = Math.exp(-2.5 * safeDt);
+        car.vx *= scrapeDecay;
+        car.vy *= scrapeDecay;
       }
 
-      carState.s = postProj.s;
-      carState.d = postProj.d;
-      if (Number.isInteger(postProj.idx) && postProj.idx >= 0) {
-        carState.trackIdx = postProj.idx;
-      }
-
-      if (Math.abs(carState.d) > barrierAbsD) {
-        const side = carState.d >= 0 ? 1 : -1;
-        const clampedD = side * (barrierAbsD - 0.5);
-        const bp = trackModel.sampleAtS(carState.s, clampedD);
-        carState.x = bp.x;
-        carState.y = bp.y;
-        carState.d = clampedD;
-
-        const outNx = bp.nx * side;
-        const outNy = bp.ny * side;
-        const vOut = carState.vx * outNx + carState.vy * outNy;
-        const vTan = carState.vx * bp.tx + carState.vy * bp.ty;
-
-        if (vOut > 0) {
-          const scrubTan = vTan * 0.72;
-          const reboundOut = -Math.min(vOut * 0.25, 65);
-          carState.vx = bp.tx * scrubTan + outNx * reboundOut;
-          carState.vy = bp.ty * scrubTan + outNy * reboundOut;
-          carState.angle = lerpAngle(carState.angle, bp.angle, clamp(safeDt * 8.0, 0, 0.45));
-          carState.wallHitTimer = 0.25;
-        } else {
-          const scrapeDecay = Math.exp(-2.5 * safeDt);
-          carState.vx *= scrapeDecay;
-          carState.vy *= scrapeDecay;
-        }
-
-        clearUnbankedDrift(carState);
-        carState.speed = Math.hypot(carState.vx, carState.vy);
-      }
+      clearUnbankedDrift(car);
+      car.speed = Math.hypot(car.vx, car.vy);
     }
   }
 
-  return carState;
+  return car;
 }
 
 export function resolveCarCollisions(racers) {
   if (!Array.isArray(racers) || racers.length < 2) return;
 
-  const active = [];
-  for (let i = 0; i < racers.length; i++) {
-    const c = racers[i];
-    if (c === null || typeof c !== 'object') continue;
-    if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-    if (Number.isFinite(c.phantomTimer) && c.phantomTimer > 0) continue;
-    c.vx = clamp(finiteOr(c.vx, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-    c.vy = clamp(finiteOr(c.vy, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-    c.speed = Math.hypot(c.vx, c.vy);
-    active.push(c);
+  const active = racers.filter(c => Number.isFinite(c?.x) && Number.isFinite(c.y) && !c.finished && !c.phantomTimer);
+  const limit = v => clamp(finiteOr(v), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+  for (const car of active) {
+    car.vx = limit(car.vx);
+    car.vy = limit(car.vy);
+    car.speed = Math.hypot(car.vx, car.vy);
   }
-  if (active.length < 2) return;
-
   const minDist = CAR_RADIUS * 2;
   const minDistSq = minDist * minDist;
   const restitution = 0.45;
@@ -646,6 +450,11 @@ export function resolveCarCollisions(racers) {
           ny = dy / dist;
         }
 
+        if (pass === 0) {
+          a.contactSide = Math.sign(Math.cos(a.angle) * ny - Math.sin(a.angle) * nx) || 1;
+          b.contactSide = Math.sign(Math.sin(b.angle) * nx - Math.cos(b.angle) * ny) || -1;
+          a.contactTimer = b.contactTimer = 0.22;
+        }
         const overlap = minDist - dist;
         const massA = getCarDef(a.carDefId).physics.mass;
         const massB = getCarDef(b.carDefId).physics.mass;
@@ -658,22 +467,15 @@ export function resolveCarCollisions(racers) {
         b.x += nx * overlap * (invMassB / invSum);
         b.y += ny * overlap * (invMassB / invSum);
 
-        const avx = clamp(finiteOr(a.vx, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-        const avy = clamp(finiteOr(a.vy, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-        const bvx = clamp(finiteOr(b.vx, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-        const bvy = clamp(finiteOr(b.vy, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-        const relVn = (bvx - avx) * nx + (bvy - avy) * ny;
-
-        if (Number.isFinite(relVn) && relVn < 0) {
-          const impulse = (-(1 + restitution) * relVn) / invSum;
-          if (Number.isFinite(impulse)) {
-            a.vx = clamp(avx - impulse * invMassA * nx, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-            a.vy = clamp(avy - impulse * invMassA * ny, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-            b.vx = clamp(bvx + impulse * invMassB * nx, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-            b.vy = clamp(bvy + impulse * invMassB * ny, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
-            a.speed = Math.hypot(a.vx, a.vy);
-            b.speed = Math.hypot(b.vx, b.vy);
-          }
+        const relVn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (relVn < 0) {
+          const impulse = -(1 + restitution) * relVn / invSum;
+          a.vx = limit(a.vx - impulse * invMassA * nx);
+          a.vy = limit(a.vy - impulse * invMassA * ny);
+          b.vx = limit(b.vx + impulse * invMassB * nx);
+          b.vy = limit(b.vy + impulse * invMassB * ny);
+          a.speed = Math.hypot(a.vx, a.vy);
+          b.speed = Math.hypot(b.vx, b.vy);
         }
       }
     }
