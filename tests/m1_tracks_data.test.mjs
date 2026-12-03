@@ -837,6 +837,46 @@ test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {
   assert.equal(arrUpgradesBuy.ok, true);
   assert.equal(arrUpgradesBuy.cost, 150);
   assert.equal(arrUpgradesBuy.profile.upgrades.engine, 1);
+
+  // Regression: purchaseUpgrade preserves Object.prototype on JSON.parse "__proto__" keys
+  const protoPolluteInput = JSON.parse('{"credits":500,"upgrades":{"engine":0},"__proto__":{"polluted":true}}');
+  const protoPolluteBuy = purchaseUpgrade(protoPolluteInput, 'engine');
+  assert.equal(protoPolluteBuy.ok, true);
+  assert.equal(protoPolluteBuy.profile.credits, 350);
+  assert.equal(protoPolluteBuy.profile.upgrades.engine, 1);
+  assert.equal(Object.getPrototypeOf(protoPolluteBuy.profile), Object.prototype);
+  assert.equal(protoPolluteBuy.profile.polluted, undefined);
+  assert.equal(Object.hasOwn(protoPolluteBuy.profile, '__proto__'), true);
+
+  const protoNullInput = JSON.parse('{"credits":500,"upgrades":{"engine":0},"__proto__":null}');
+  const protoNullBuy = purchaseUpgrade(protoNullInput, 'engine');
+  assert.equal(protoNullBuy.ok, true);
+  assert.equal(protoNullBuy.profile.credits, 350);
+  assert.equal(protoNullBuy.profile.upgrades.engine, 1);
+  assert.equal(Object.getPrototypeOf(protoNullBuy.profile), Object.prototype);
+  assert.equal(typeof protoNullBuy.profile.hasOwnProperty, 'function');
+
+  // Regression: getUpgradeEffects ignores inherited prototype keys and reads own keys once
+  const inheritedEffects = getUpgradeEffects(Object.create({ engine: 5, turbo: 4, tires: 3, nitro: 2 }));
+  assert.deepEqual(inheritedEffects.levels, { engine: 0, turbo: 0, tires: 0, nitro: 0 });
+  const effectReads = { engine: 0, turbo: 0, tires: 0, nitro: 0 };
+  const getterUpgrades = {
+    get engine() {
+      return ++effectReads.engine === 1 ? 2 : 5;
+    },
+    get turbo() {
+      return ++effectReads.turbo === 1 ? 1 : 5;
+    },
+    get tires() {
+      return ++effectReads.tires === 1 ? 3 : 5;
+    },
+    get nitro() {
+      return ++effectReads.nitro === 1 ? 4 : 5;
+    },
+  };
+  const getterEffects = getUpgradeEffects(getterUpgrades);
+  assert.deepEqual(effectReads, { engine: 1, turbo: 1, tires: 1, nitro: 1 });
+  assert.deepEqual(getterEffects.levels, { engine: 2, turbo: 1, tires: 3, nitro: 4 });
 });
 
 test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts Determinism', () => {

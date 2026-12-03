@@ -70,10 +70,10 @@ export function getUpgradeCost(trackId, currentLevel) {
 
 export function getUpgradeEffects(upgrades = {}) {
   const src = upgrades !== null && typeof upgrades === 'object' && !Array.isArray(upgrades) ? upgrades : {};
-  const engine = clampUpgradeLevel(src.engine);
-  const turbo = clampUpgradeLevel(src.turbo);
-  const tires = clampUpgradeLevel(src.tires);
-  const nitro = clampUpgradeLevel(src.nitro);
+  const engine = clampUpgradeLevel(Object.hasOwn(src, 'engine') ? src.engine : 0);
+  const turbo = clampUpgradeLevel(Object.hasOwn(src, 'turbo') ? src.turbo : 0);
+  const tires = clampUpgradeLevel(Object.hasOwn(src, 'tires') ? src.tires : 0);
+  const nitro = clampUpgradeLevel(Object.hasOwn(src, 'nitro') ? src.nitro : 0);
 
   return {
     levels: { engine, turbo, tires, nitro },
@@ -247,21 +247,29 @@ export function purchaseUpgrade(profile, trackId) {
     ...levels,
     [trackId]: currentLevel + 1,
   };
+  const defineDataProp = (target, key, value) => {
+    Object.defineProperty(target, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  };
   const nextProfile = {};
   for (const key of Object.keys(safeProfile)) {
-    if (key === 'credits') {
-      nextProfile.credits = credits - cost;
-    } else if (key === 'upgrades') {
-      nextProfile.upgrades = nextUpgrades;
-    } else {
-      nextProfile[key] = safeProfile[key];
-    }
+    const value =
+      key === 'credits'
+        ? credits - cost
+        : key === 'upgrades'
+          ? nextUpgrades
+          : safeProfile[key];
+    defineDataProp(nextProfile, key, value);
   }
   if (!Object.hasOwn(nextProfile, 'credits')) {
-    nextProfile.credits = credits - cost;
+    defineDataProp(nextProfile, 'credits', credits - cost);
   }
   if (!Object.hasOwn(nextProfile, 'upgrades')) {
-    nextProfile.upgrades = nextUpgrades;
+    defineDataProp(nextProfile, 'upgrades', nextUpgrades);
   }
 
   return { ok: true, cost, profile: nextProfile };
