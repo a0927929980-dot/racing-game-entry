@@ -11,6 +11,7 @@ export function circuitFeatures(track, length, points) {
     const turn = p.s / length * Math.PI * 2;
     const hill = Math.max(0, 1 - Math.abs(p.s - rampS) / 430);
     p.z = (mountain ? 37 : 12) * Math.sin(turn * 2) + (mountain ? 14 : 6) * Math.sin(turn * 3) + 62 * hill * hill * (3 - 2 * hill);
+    if (track.id==='night_city' && p.s<1080) p.z += 80*Math.sin(Math.PI*p.s/1080)**2;
     p.bank = clamp(-p.curvature * 17, -0.14, 0.14);
   }
   function at(s, key) {

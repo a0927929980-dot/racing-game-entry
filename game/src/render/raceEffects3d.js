@@ -1,4 +1,5 @@
 import * as T from '../../vendor/three.module.min.js';
+import { fixture } from './carMeshes3d.js';
 
 const glow = (color,opacity=1) => new T.MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending});
 function mesh(parent,geometry,material,x,y,z) {
@@ -18,66 +19,66 @@ function segmentBatch(parent,count) {
   }, finish(){g.setDrawRange(0,n*2); pos.needsUpdate=true; g.attributes.color.needsUpdate=true;}};
 }
 function skidmarks(scene) {
-  const slots=900, vertices=new Float32Array(slots*18), g=new T.BufferGeometry(), old=new Map();
-  g.setAttribute('position',new T.BufferAttribute(vertices,3).setUsage(T.DynamicDrawUsage));
-  const marks=mesh(scene,g,new T.MeshBasicMaterial({color:0x11131c,transparent:true,opacity:.68,depthWrite:false,side:T.DoubleSide}),0,0,0);
-  marks.frustumCulled=false;
+  const slots=1600, g=new T.BufferGeometry(), old=new Map();
+  const position=new T.BufferAttribute(new Float32Array(slots*18),3).setUsage(T.DynamicDrawUsage);
+  const heat=new T.BufferAttribute(new Float32Array(slots*12),2).setUsage(T.DynamicDrawUsage);
+  g.setAttribute('position',position);g.setAttribute('heat',heat);g.setDrawRange(0,0);
+  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-2,side:T.DoubleSide,
+    uniforms:{clock:{value:0}},vertexShader:'attribute vec2 heat;uniform float clock;varying float edge;void main(){edge=heat.y*max(0.,1.-(clock-heat.x)/2.4);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:'varying float edge;void main(){vec3 hot=edge>0.?vec3(1.,.56,.12):vec3(.12,.84,1.);gl_FragColor=vec4(mix(vec3(.031,.039,.055),hot,abs(edge)),.77);}'});
+  mesh(scene,g,mat,0,0,0).frustumCulled=false;
   let index=0;
-  return (track,c) => {
+  return (track,c,t) => {
+    mat.uniforms.clock.value=t;
     if(!c.drifting || c.airborne) {old.delete(c.id);return;}
-    const a=c.angle+c.visualSlipAngle, cos=Math.cos(a), sin=Math.sin(a);
-    const last=old.get(c.id);
-    if(last && Math.hypot(last.x-c.x,last.y-c.y)<3) return;
-    const edges=[-10.5,-7.7,7.7,10.5].map(d=>[c.x-15*cos-d*sin,track.groundZ(c.s-15,c.d+d)+.65,c.y-15*sin+d*cos]);
-    if(last && Math.hypot(last.x-c.x,last.y-c.y)<65) {
-      for(const i of [0,2]) {
-        const segment=[last.edges[i],edges[i],edges[i+1],last.edges[i],edges[i+1],last.edges[i+1]];
-        segment.forEach((point,j)=>vertices.set(point,(index%slots)*18+j*3)); index++;
+    const a=c.angle+c.visualSlipAngle, cos=Math.cos(a), sin=Math.sin(a), line=track.sampleAtS(c.s);
+    const last=old.get(c.id),distance=last?Math.hypot(last.x-c.x,last.y-c.y):Infinity;
+    if(distance<3)return;
+    const edges=[-11.7,-10.9,-7.1,7.1,10.9,11.7].map(d=>{
+      const x=-15*cos-d*sin,z=-15*sin+d*cos;
+      return [c.x+x,track.groundZ(c.s+x*line.tx+z*line.ty,c.d+x*line.nx+z*line.ny)+.18,c.y+z];
+    });
+    if(distance<65){
+      for(const i of [0,1,3,4]){
+        const stripe=(i===0||i===4)?(c.driftTier>=2?-1:1):0;
+        for(const [j,v] of [last.edges[i],edges[i],edges[i+1],last.edges[i],edges[i+1],last.edges[i+1]].entries()){
+          const k=index%slots*6+j;position.setXYZ(k,...v);heat.setXY(k,t,stripe);
+        }
+        index++;
       }
-      g.setDrawRange(0,Math.min(index,slots)*6); g.attributes.position.needsUpdate=true;
-    } else if(!index) g.setDrawRange(0,0);
+      g.setDrawRange(0,Math.min(index,slots)*6);position.needsUpdate=heat.needsUpdate=true;
+    }
     old.set(c.id,{x:c.x,y:c.y,edges});
   };
 }
-const cone=new T.ConeGeometry(1,1,10,1,true), ball=new T.IcosahedronGeometry(1,2);
-const jetMat=glow(0x008eff,.73), coreMat=glow(0xadffff,.94), popMat=glow(0xff8431);
-const beamMat=glow(0xb3dbff,.055);
+const ball=new T.IcosahedronGeometry(1,2);
 const shieldMat=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{},vertexShader:
   'varying vec3 n,v,p; void main(){vec4 q=modelViewMatrix*vec4(position,1.);v=-q.xyz;n=normalMatrix*normal;p=position;gl_Position=projectionMatrix*q;}',
-  fragmentShader:'varying vec3 n,v,p; void main(){float rim=pow(1.-abs(dot(normalize(n),normalize(v))),1.7);float grid=step(.958,cos(p.y*50.));gl_FragColor=vec4(.12,.84,1.,.035+.7*rim+.08*grid);}'});
-function coneAlong(parent,mat,x,y,z,radius,length,forward) {
-  const m=mesh(parent,cone,mat,x,y,z); m.rotation.x=forward?Math.PI/2:-Math.PI/2; m.scale.set(radius,length,radius); return m;
-}
+  fragmentShader:'varying vec3 n,v,p; void main(){float rim=pow(1.-abs(dot(normalize(n),normalize(v))),1.7);vec2 uv=vec2(atan(p.z,p.x)*4.,asin(clamp(p.y,-1.,1.))*7.);float grid=step(.977,max(cos(uv.x*6.+mod(floor(uv.y),2.)*3.14),cos(uv.y*6.28)));gl_FragColor=vec4(.12,.84,1.,.045+.81*rim+.10*grid);}'});
 function draftRibbons(body) {
-  const vertices=[];
-  for(const side of [-1,1])for(let i=0;i<32;i++){
-    for(const [j,edge] of [[i,-1],[i,1],[i+1,1],[i,-1],[i+1,1],[i+1,-1]])vertices.push(side,j/32,edge);
-  }
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  const ribbons=fixture('wake').children[0];ribbons.material.dispose();
   const m=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,
     uniforms:{time:{value:0},charge:{value:0}},vertexShader:
     'uniform float time,charge;varying float fade,edge;void main(){float u=position.y,a=u*7.-time*7.;fade=sin(3.14159*u)*charge;edge=position.z;vec3 p=vec3(position.x*(18.+sin(a)*5.),8.+cos(a)*6.+edge*(.45+fade),-28.+u*112.);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',
     fragmentShader:'varying float fade,edge;void main(){gl_FragColor=vec4(.015,.44,1.,fade*(1.-.65*abs(edge)));}'});
-  const ribbons=mesh(body,g,m,0,0,0);ribbons.frustumCulled=false;
+  ribbons.material=m;ribbons.frustumCulled=false;body.add(ribbons);
   return (charge,t)=>{ribbons.visible=charge>.08;m.uniforms.charge.value=charge;m.uniforms.time.value=t;};
 }
 export function carEffects(body,player) {
-  const draft=player?draftRibbons(body):null;
-  const jets=new T.Group(), lights=new T.Group(); body.add(jets,lights);
-  for(const x of [-6.5,6.5]) {
-    coneAlong(jets,jetMat,x,4,-32,3.1,24,false);
-    coneAlong(jets,coreMat,x,4,-25,1.85,12,false);
-    coneAlong(jets,coreMat,x,4,-35,1.1,7,false);
-    coneAlong(lights,beamMat,x,3.8,47,8,60,false);
-  }
-  const shield=mesh(body,ball,shieldMat,0,6,0); shield.scale.set(18,14,28);
+  const draft=player?draftRibbons(body):null, brakes=body.getObjectByName('brake-disc')?.material;
+  if(brakes)brakes.emissive.set(0xff3912);
+  let heat=0,last=0;
+  const jets=fixture('exhaust'),lights=fixture('beams');body.add(jets,lights);
+  const shield=mesh(body,ball,shieldMat,0,6,0); shield.scale.set(22,19,29);
   return (c,weather,t)=>{
+    heat=Math.max(c.brake||0,heat*Math.exp(-Math.max(0,t-last)/.45));last=t;
+    if(brakes)brakes.emissiveIntensity=heat*3.2;
     draft?.(c.draftCharge,t);
     const boost=c.nitroActive || c.boostTimer>0 || c.miniTurboTimer>0;
     jets.visible=boost || c.shiftPop>0;
     if(jets.visible) {
       jets.scale.z=.91+.08*Math.sin(t*45+c.gridIndex);
-      for(const m of [jets.children[0],jets.children[3]]) if(m) m.material=boost?jetMat:popMat;
+      jets.children[0].material.color.set(boost?0xffffff:0xff8c50);
     }
     lights.visible=weather!=='sunny'; shield.visible=c.shieldTimer>0;
   };
@@ -95,7 +96,7 @@ function dust(scene) {
   return (engine,dt)=>{
     mat.uniforms.tint.value.set(engine.trackModel.id==='desert_offroad'?0xe8ad78:0xb1c6db);
     for(let j=0;j<size;j++) ages[j]+=dt;
-    for(const c of engine.racers) if(c.drifting || (engine.trackModel.id==='desert_offroad' && c.speed>150)){
+    for(const c of engine.racers) if(c.drifting || c.speed>150 && (engine.trackModel.id==='desert_offroad' || engine.wetness>.32 || c.inPuddle)){
       for(const d of [-9,9]) {
         const i=cursor++%size;
         coords.set([c.x-17*Math.cos(c.angle)-d*Math.sin(c.angle),c.z+2,c.y-17*Math.sin(c.angle)+d*Math.cos(c.angle)],i*3); ages[i]=0;
@@ -107,17 +108,13 @@ function dust(scene) {
 export function raceEffects(scene,track) {
   const streaks=segmentBatch(scene,1700), skid=skidmarks(scene), smoke=dust(scene);
   const objects=new Map(), oct=new T.OctahedronGeometry(8), tire=new T.CylinderGeometry(1,1,1,24);
-  const rocket=new T.ConeGeometry(3.3,19,8);rocket.rotateX(Math.PI/2);
+  const rocket=fixture('missile');
   const torus=new T.TorusGeometry(1,.025,6,52);torus.rotateX(Math.PI/2);
-  const pickupCanvas=document.createElement('canvas');pickupCanvas.width=pickupCanvas.height=64;
-  const ctx=pickupCanvas.getContext('2d');ctx.fillStyle='#075269';ctx.fillRect(0,0,64,64);
-  ctx.strokeStyle='#91ffff';ctx.lineWidth=6;ctx.strokeRect(3,3,58,58);ctx.fillStyle='#f0ffcd';ctx.font='bold 47px sans-serif';ctx.textAlign='center';ctx.fillText('?',32,49);
-  const tex=new T.CanvasTexture(pickupCanvas);tex.colorSpace=T.SRGBColorSpace;
-  const cube=new T.BoxGeometry(12,12,12), boxMat=new T.MeshBasicMaterial({map:tex}), metal=glow(0xffad34), ringMat=glow(0x63edff), pulse=glow(0xa62bff);
+  const cube=fixture('pickup'), metal=glow(0xffad34), ringMat=glow(0x63edff), pulse=glow(0xa62bff);
   const oil=new T.MeshBasicMaterial({color:0x21172e});
   function prop(entity,geom,mat,y) {
     let m=objects.get(entity);
-    if(!m){m=mesh(scene,geom,mat,entity.x,y,entity.y);objects.set(entity,m);}
+    if(!m){m=geom.isObject3D?geom.clone():new T.Mesh(geom,mat);scene.add(m);objects.set(entity,m);}
     m.visible=true; m.position.set(entity.x,y,entity.y);return m;
   }
   const ground=(o)=>{const p=Number.isFinite(o.s)?o:track.project(o.x,o.y);return track.groundZ(p.s,p.d);};
@@ -125,15 +122,16 @@ export function raceEffects(scene,track) {
   const paper=new T.Object3D(), palette=[0xf9c222,0xf64c47,0x26daff,0xf3fbff,0x73ec9a];
   for(let i=0;i<confetti.count;i++)confetti.setColorAt(i,new T.Color(palette[i%5]));
   scene.add(confetti);confetti.frustumCulled=false;
+  let clock=0;
   function advance(engine,dt) {
-    for(const c of engine.racers) skid(track,c);
+    clock+=dt;for(const c of engine.racers) skid(track,c,clock);
     smoke(engine,dt);
   }
   function update(engine,t,finish) {
     const p=engine.playerCar, powers=engine.powerups;
     for(const m of objects.values()) m.visible=false;
     for(const b of powers.boxes) if(b.active && !finish) {
-      const m=prop(b,cube,boxMat,ground(b)+11+Math.sin(t*3+b.id));m.rotation.set(.16,t+b.id,.22);
+      const m=prop(b,cube,null,ground(b)+11+Math.sin(t*3+b.id));m.rotation.set(.16,t+b.id,.22);
     }
     for(const h of powers.hazards) {
       const m=prop(h,h.type==='oil'?tire:oct,h.type==='oil'?oil:metal,ground(h)+1.5);
@@ -179,7 +177,7 @@ export function raceEffects(scene,track) {
         stroke(u,5+j%6*4,side*(36+j%15*2),-8-j%8,0,side*.85,.28,.63,.84);
       }
     }
-    if(engine.weather==='rain') for(let i=0;i<530;i++) {
+    for(let i=0;i<530*(engine.wetness??+(engine.weather==='rain'));i++) {
       const x=p.x+((i*73.15)%490)-245, z=p.y+((i*53.36)%490)-245, y=(271+i*59.97-(t*190)%256)%256;
       streaks.line(x,p.z+y,z,1.7,-6,1,.33,.53,.67);
     }

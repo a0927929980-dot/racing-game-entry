@@ -61,25 +61,14 @@ export function sampleClosedSpline(controlPoints, samplesPerSegment = 32) {
   let s = 0;
 
   for (let i = 0; i < m; i++) {
-    const p0 = controlPoints[(i - 1 + m) % m];
-    const p1 = controlPoints[i];
-    const p2 = controlPoints[(i + 1) % m];
-    const p3 = controlPoints[(i + 2) % m];
+    const span = [-1,0,1,2].map(k => controlPoints[(i+k+m)%m]);
 
     for (let k = 0; k < steps; k++) {
       const t = k / steps;
-      const pt = catmullRomPoint(p0, p1, p2, p3, t);
-      const tan = norm(catmullRomTangent(p0, p1, p2, p3, t));
-      if (out.length > 0) {
-        s += dist(out[out.length - 1], pt);
-      }
-      out.push({
-        x: pt.x,
-        y: pt.y,
-        tx: tan.x,
-        ty: tan.y,
-        s,
-      });
+      const pt = catmullRomPoint(...span, t);
+      const tan = norm(catmullRomTangent(...span, t));
+      if (out.length) s += dist(out.at(-1), pt);
+      out.push({ ...pt, tx:tan.x, ty:tan.y, s });
     }
   }
   return out;

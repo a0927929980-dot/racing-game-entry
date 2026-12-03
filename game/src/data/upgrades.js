@@ -1,3 +1,4 @@
+import { indexById, isRecord } from '../core/records.js';
 import { getCarDef } from './cars.js';
 
 export const MAX_UPGRADE_LEVEL = 5;
@@ -22,8 +23,7 @@ export const UPGRADE_TRACKS = Object.freeze([
   upgrade('tires','轮胎','Tires','handling','每级 +5% 操控抓地，-8% 湿滑/沙地惩罚',{ handlingPct: 0.05, surfacePenaltyReduction: 0.08, uiBar: 0.4 }),
   upgrade('nitro','氮气系统','Nitro System','nitro','每级 +8% 氮气效率，+10% 飘移充能',{ nitroDurationPct: 0.08, driftChargePct: 0.1 }),
 ]);
-export const UPGRADE_BY_ID = Object.freeze(Object.assign(Object.create(null),
-  Object.fromEntries(UPGRADE_TRACKS.map(track => [track.id,track]))));
+export const UPGRADE_BY_ID = indexById(UPGRADE_TRACKS);
 
 export function clampUpgradeLevel(value) {
   return Number.isFinite(value) ? Math.max(0, Math.min(MAX_UPGRADE_LEVEL, Math.floor(value))) : 0;
@@ -36,7 +36,7 @@ export function getUpgradeCost(id, level) {
 
 export function readUpgradeLevels(source) {
   const levels = { ...DEFAULT_UPGRADES };
-  if (source && typeof source === 'object' && !Array.isArray(source)) {
+  if (isRecord(source)) {
     for (const key of Object.keys(levels)) {
       if (Object.hasOwn(source, key)) levels[key] = clampUpgradeLevel(source[key]);
     }
@@ -45,9 +45,10 @@ export function readUpgradeLevels(source) {
 }
 
 export function getUpgradeEffects(upgrades = {}) {
-  const { engine, turbo, tires, nitro } = readUpgradeLevels(upgrades);
+  const levels = readUpgradeLevels(upgrades);
+  const { engine, turbo, tires, nitro } = levels;
   return {
-    levels: { engine, turbo, tires, nitro },
+    levels,
     maxSpeedMult: 1 + 0.04 * engine,
     accelMult: 1 + 0.05 * turbo,
     handlingMult: 1 + 0.05 * tires,
@@ -55,15 +56,15 @@ export function getUpgradeEffects(upgrades = {}) {
     nitroDurationMult: 1 + 0.08 * nitro,
     driftChargeMult: 1 + 0.10 * nitro,
     uiBonus: {
-      speed: +(0.4 * engine).toFixed(2),
-      accel: +(0.4 * turbo).toFixed(2),
-      handling: +(0.4 * tires).toFixed(2),
+      speed: engine * 2 / 5,
+      accel: turbo * 2 / 5,
+      handling: tires * 2 / 5,
     },
   };
 }
 
 function snapshotCarDef(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!isRecord(raw)) return null;
   const { id, stats, physics } = raw;
   if (typeof id !== 'string' || !stats || !physics || Array.isArray(stats) || Array.isArray(physics)) return null;
   const car = { id, stats: {}, physics: {} };
@@ -113,16 +114,14 @@ export function createDefaultProfile() {
 }
 
 export function purchaseUpgrade(profile, trackId) {
-  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) profile = createDefaultProfile();
+  if (!isRecord(profile)) profile = createDefaultProfile();
   const fail = reason => ({ ok: false, reason, profile });
   if (typeof trackId !== 'string' || !UPGRADE_BY_ID[trackId]) return fail('invalid_track');
-  const levels = readUpgradeLevels(profile.upgrades);
+  const { upgrades, credits, ...attributes } = profile;
+  const levels = readUpgradeLevels(upgrades);
   const price = getUpgradeCost(trackId, levels[trackId]);
   if (price === null) return fail('max_level');
-  const credits = profile.credits;
   if (!Number.isFinite(credits) || credits < price) return fail('insufficient_credits');
-  const other = Object.keys(profile).filter(key => key !== 'credits' && key !== 'upgrades');
-  const next = Object.fromEntries(other.map(key => [key, profile[key]]));
   levels[trackId]++;
-  return { ok: true, cost: price, profile: { ...next, credits: credits - price, upgrades: levels } };
+  return { ok: true, cost: price, profile: { ...attributes, credits: credits - price, upgrades: levels } };
 }

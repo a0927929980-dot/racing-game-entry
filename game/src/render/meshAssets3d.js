@@ -29,19 +29,26 @@ async function decode(id) {
       for(const [key,semantic] of [['position','POSITION'],['normal','NORMAL'],['color','COLOR_0'],['uv','TEXCOORD_0']])
         if(a[semantic]!==undefined)g.setAttribute(key,attribute(a[semantic]));
       const m=gltf.materials[p.material],e=m.extras,opts={vertexColors:true,side:m.doubleSided?T.DoubleSide:T.FrontSide,transparent:m.alphaMode==='BLEND',depthWrite:e.depthWrite};
-      const map=m.pbrMetallicRoughness.baseColorTexture;
+      const pbr=m.pbrMetallicRoughness,map=pbr.baseColorTexture;
+      opts.opacity=pbr.baseColorFactor[3];
       if(map)opts.map=texture(gltf.textures[map.index].source);
+      if(m.emissiveTexture)Object.assign(opts,{emissiveMap:opts.map,emissive:new T.Color(...m.emissiveFactor)});
       if(e.additive) Object.assign(opts,{blending:T.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-2});
-      if(e.type==='MeshPhongMaterial'){
-        Object.assign(opts,{specular:e.specular,shininess:e.shininess,flatShading:!map});
-        if(envMap && e.shininess>=25) Object.assign(opts,{envMap,combine:T.MixOperation,reflectivity:map?(id==='desert_offroad'?.008:.12):.18});
-      }
-      const Material={MeshPhongMaterial:T.MeshPhongMaterial,MeshBasicMaterial:T.MeshBasicMaterial,MeshLambertMaterial:T.MeshLambertMaterial}[e.type];
-      root.add(new T.Mesh(g,new Material(opts)));
+      const materialType=T[e.type],coat=m.extensions?.KHR_materials_clearcoat;
+      if(coat)Object.assign(opts,{clearcoat:coat.clearcoatFactor,clearcoatRoughness:coat.clearcoatRoughnessFactor,envMapIntensity:e.envMapIntensity});
+      if(coat || e.type==='MeshStandardMaterial')Object.assign(opts,{metalness:pbr.metallicFactor,roughness:pbr.roughnessFactor});
+      if(e.type==='MeshPhongMaterial')Object.assign(opts,{shininess:e.shininess,specular:e.specular,envMap,combine:T.MixOperation,reflectivity:id==='desert_offroad'?.012:.065});
+      const part=new T.Mesh(g,new materialType(opts));
+      part.name=m.name;part.castShadow=!opts.transparent&&e.type!=='MeshPhongMaterial';part.receiveShadow=!opts.transparent;
+      root.add(part);
     }
     return root;
   }
-  return {model,panorama(key){const t=texture(gltf.extras[key]);t.mapping=T.EquirectangularReflectionMapping;return t;}};
+  return {model,radiance(){
+    const v=gltf.bufferViews[gltf.extras.radiance],data=new Uint16Array(buffer,start+v.byteOffset,v.byteLength/2);
+    const t=new T.DataTexture(data,256,128,T.RGBAFormat,T.HalfFloatType);
+    t.mapping=T.EquirectangularReflectionMapping;t.needsUpdate=true;return t;
+  },panorama(key){const t=texture(gltf.extras[key]);t.mapping=T.EquirectangularReflectionMapping;return t;}};
 }
 export function preloadModel(id){
   if(!requests.has(id))requests.set(id,decode(id).then(asset=>assets.set(id,asset)).catch(error=>{requests.delete(id);throw error;}));

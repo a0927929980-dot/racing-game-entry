@@ -4,6 +4,7 @@ import { getTrackDef } from '../../game/src/data/tracks.js';
 import { createTrackModel } from '../../game/src/sim/trackModel.js';
 import { createTrackWorld } from './sculptTrack.js';
 import { createCarMesh } from './sculptCars.js';
+import { createFixtures } from './sculptFixtures.js';
 
 function panorama(renderer,scene,position,width) {
   const n=renderer.domElement.width, c=document.createElement('canvas');c.width=c.height=n;
@@ -29,6 +30,32 @@ function panorama(renderer,scene,position,width) {
     for(let i=0;i<4;i++)img.data[k+i]=face.pixels[j+i];
   }
   ctx.putImageData(img,0,0);return c;
+}
+
+// The camera sees the LDR sky, while clearcoat samples the higher radiance of sun,
+// windows and illuminated billboards. Store native half-floats to keep GPU upload inexpensive.
+function reflectionProbe(canvas,theme) {
+  const w=256,h=128,c=document.createElement('canvas');c.width=w;c.height=h;
+  const g=c.getContext('2d');g.drawImage(canvas,0,0,w,h);
+  const src=g.getImageData(0,0,w,h).data,out=new Uint16Array(w*h*4);
+  const boxes=theme==='night_city'?[
+    [.13,.30,.105,.018,[2.7,4.1,4.4]],[.62,.37,.064,.065,[4.2,1.3,2.3]],
+    [.79,.35,.14,.025,[3.4,4.1,4.7]],[.41,.18,.115,.026,[2.9,3.2,4.4]]
+  ]:theme==='rainy_mountain'?[
+    [.18,.22,.14,.072,[1.4,1.8,2.1]],[.61,.32,.18,.043,[2.2,2.6,2.8]]
+  ]:[[.31,.40,.112,.075,[3.8,2.4,1.3]],[.76,.22,.14,.04,[2.2,2.7,3.3]]];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4,k=((h-1-y)*w+x)*4;
+    const bright=Math.max(src[i],src[i+1],src[i+2])/255;
+    const radiance=[0,1,2].map(j=>(src[i+j]/255)**2.2*(1+bright**6*1.9));
+    for(const [u,v,wu,hv,rgb] of boxes){
+      const dx=Math.abs(x/w-u)/wu,dy=Math.abs(y/h-v)/hv;
+      const shape=Math.exp(-2.7*(dx**8+dy**6));if(shape<.002)continue;
+      for(let j=0;j<3;j++)radiance[j]+=shape*rgb[j];
+    }
+    for(let j=0;j<4;j++)out[k+j]=T.DataUtils.toHalfFloat(j===3?1:radiance[j]);
+  }
+  return new Uint8Array(out.buffer);
 }
 
 class SceneFile {
@@ -65,11 +92,19 @@ class SceneFile {
   }
   material(m) {
     if(this.materials.has(m))return this.materials.get(m);
-    const pbr={baseColorFactor:[1,1,1,1],metallicFactor:0,roughnessFactor:m.isMeshPhongMaterial?.36:.88};
+    const pbr={baseColorFactor:[1,1,1,m.opacity],metallicFactor:m.metalness??0,roughnessFactor:m.roughness??(m.isMeshPhongMaterial?.36:.88)};
     if(m.map) pbr.baseColorTexture={index:this.doc.textures.push({sampler:0,source:this.image(m.map.image,'image/png',true)})-1};
-    const out={doubleSided:m.side===T.DoubleSide,pbrMetallicRoughness:pbr,alphaMode:m.transparent?'BLEND':'OPAQUE',
-      extras:{type:m.type,shininess:m.shininess,specular:m.specular?.getHex(),additive:m.blending===T.AdditiveBlending,depthWrite:m.depthWrite}};
-    if(m.isMeshBasicMaterial){out.extensions={KHR_materials_unlit:{}};this.doc.extensionsUsed=['KHR_materials_unlit'];}
+    const out={name:m.name,doubleSided:m.side===T.DoubleSide,pbrMetallicRoughness:pbr,alphaMode:m.transparent?'BLEND':'OPAQUE',
+      extras:{type:m.type,shininess:m.shininess,specular:m.specular?.getHex(),additive:m.blending===T.AdditiveBlending,depthWrite:m.depthWrite,envMapIntensity:m.envMapIntensity}};
+    function extend(key,params){
+      (out.extensions??={})[key]=params;
+      const used=this.doc.extensionsUsed??=[];if(!used.includes(key))used.push(key);
+    }
+    if(m.emissiveMap===m.map && m.emissiveMap){
+      out.emissiveTexture=pbr.baseColorTexture;out.emissiveFactor=m.emissive.toArray();
+    }
+    if(m.isMeshBasicMaterial)extend.call(this,'KHR_materials_unlit',{});
+    if(m.isMeshPhysicalMaterial)extend.call(this,'KHR_materials_clearcoat',{clearcoatFactor:m.clearcoat,clearcoatRoughnessFactor:m.clearcoatRoughness});
     const index=this.doc.materials.push(out)-1;this.materials.set(m,index);return index;
   }
   mesh(name,group) {
@@ -98,7 +133,8 @@ class SceneFile {
 }
 export function bakeScene(id) {
   const glb=new SceneFile();
-  if(id==='cars')for(const car of CARS)glb.mesh(car.id,createCarMesh(car.id));
+  if(id==='fixtures')for(const [name,model] of Object.entries(createFixtures()))glb.mesh(name,model);
+  else if(id==='cars')for(const car of CARS)glb.mesh(car.id,createCarMesh(car.id));
   else {
     const track=createTrackModel(getTrackDef(id)),scene=new T.Scene(),world=createTrackWorld(scene,track);
     world.update({phase:'racing',weather:track.defaultWeather});
@@ -112,6 +148,7 @@ export function bakeScene(id) {
     const filtered=document.createElement('canvas');filtered.width=1024;filtered.height=512;
     const brush=filtered.getContext('2d');brush.filter='blur(3px)';brush.drawImage(mirror,-4,-4,1032,520);
     glb.doc.extras.reflection=glb.image(filtered,'image/jpeg',true);
+    glb.doc.extras.radiance=glb.buffer(reflectionProbe(filtered,id));
     scene.traverse(o=>{if(o.isMesh && o.renderOrder!==-9)o.visible=false;});
     glb.doc.extras.sky=glb.image(panorama(renderer,scene,new T.Vector3(1250,0,900),2048),'image/jpeg',true);
     world.dispose();renderer.dispose();renderer.forceContextLoss();

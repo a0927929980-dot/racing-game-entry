@@ -65,12 +65,13 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
       const inward=d-side*32;
       face(bloom,i%3?'#77cde3':'#e16aab',p(s-37,inward-10,.85),p(s-37,inward+10,.85),p(s+37,inward+10,.85),p(s+37,inward-10,.85));
     }
-    const facade=mat(T.MeshBasicMaterial,{map});
+    const facade=mat(T.MeshStandardMaterial,{map,metalness:.24,roughness:.38,emissiveMap:map,emissive:0x718da1});
     function tower(x,z,w,l,h,base,trim) {
-      const v=[[x-w,z-l],[x+w,z-l],[x+w,z+l],[x-w,z+l]];
-      const c=['#d9e9ef','#aebbd0','#ead9e1','#c3d3dd'], top=base+h;
-      for(let k=0;k<4;k++){
-        const [a,b]=v[k],[u,t]=v[(k+1)%4],width=(k%2?l:w)*2;
+      const b=Math.min(w,l)*.16;
+      const v=[[x-w+b,z-l],[x+w-b,z-l],[x+w,z-l+b],[x+w,z+l-b],[x+w-b,z+l],[x-w+b,z+l],[x-w,z+l-b],[x-w,z-l+b]];
+      const c=['#e2efff','#bdd3e1','#9caec5','#afbdcf','#efdce4','#c5c1d6','#b8cadc','#c7dceb'], top=base+h;
+      for(let k=0;k<8;k++){
+        const [a,b]=v[k],[u,t]=v[(k+1)%8],width=Math.hypot(u-a,t-b);
         face(facade,c[k],[a,base,b],[u,base,t],[u,top,t],[a,top,b],[0,0,width/100,0,width/100,h/160,0,h/160]);
       }
       box(lit,'#495568',x,top,z,w*2+1,3,l*2+1);
@@ -96,10 +97,19 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
     }
     for(let gx=-500;gx<3040;gx+=152)for(let gz=-460;gz<2240;gz+=158) {
       const x=gx+random()*48,z=gz+random()*48,w=23+random()*28,l=27+random()*25;
-      if(!safe(x,z,Math.hypot(w,l)+14)||random()<.12)continue;
+      if(!safe(x,z,Math.hypot(w,l)+30)||random()<.12)continue;
+      // Leave the sightline across the inside of the opening S to the rail viaduct.
+      if(x>1440 && x<2650 && z>1260 && z<1635)continue;
       const h=96+Math.pow(random(),1.6)*290;
       tower(x,z,w,l,h,h0,random()<.45);
-      if(random()<.48)tower(x,z,w*.68,l*.72,h*.24,h+h0,true);
+      if(random()<.48){
+        tower(x,z,w*.68,l*.72,h*.24,h+h0,true);
+        if(h>218){
+          tower(x+w*.08,z,w*.43,l*.48,h*.13,h*1.24+h0,true);
+          const cap=[x+w*.08,h*1.37+h0,z],needle=[cap[0],cap[1]+39,cap[2]];
+          beam('#94a8bb',cap,needle,1.5,6);halo(...needle,9,9,'#e7a6b9');
+        }
+      }
     }
     // Two illuminated media towers anchor the main straight and the stadium grandstand.
     const nightSign=tex(384,512,(g,w,h)=>{
@@ -127,17 +137,93 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
       face(x>2000?team:screen,'#fff',[front,b,z-w/2],[front,b,z+w/2],[front,b+h,z+w/2],[front,b+h,z-w/2]);
       for(const side of [-1,1])beam('#53e3e9',[front,b,z+side*w/2],[front,b+h,z+side*w/2],1.5,5,neon);
     }
-    const start=track.totalLength-175;
-    for(let row=0;row<6;row++){
-      const d=-125-row*5,y=8+row*4.4;
-      for(let j=0;j<10;j++){
-        const s=start+j*12;
-        face(lit,'#576d7b',p(s,d,y),p(s+12,d,y),p(s+12,d-4.8,y),p(s,d-4.8,y));
-        for(let col=0;col<4;col++)if(random()<.85){
-          const a=p(s+3*col,d-1.4,y+.9),b=[a[0],a[1]+2.1,a[2]];
-          tube(lit,['#c3cfca','#a45d71','#538896','#d5ab77'][Math.floor(random()*4)],a,b,.68,.9,4);
+    // A single slanted mast and fan cables identify the opening S even from the grid.
+    const crossing=315,mast=p(crossing-31,-235,192);
+    const transit=(d,offset=0,h=0)=>p(crossing+offset+19*Math.sin(d/168),d,63+h);
+    for(const d of [-302,-191,188,312]){
+      const base=p(crossing,d,-64),top=transit(d,0,-4);
+      beam('#78929e',base,top,4.1,7);
+      for(const arm of [-1,1])beam('#9fb4bb',transit(d-arm*7,0,-18),transit(d,arm*10,-1.5),1.9);
+    }
+    for(let d=-371;d<324;d+=14){
+      const next=d+14;
+      face(lit,'#879da3',transit(d,-10.7),transit(next,-10.7),transit(next,10.7),transit(d,10.7));
+      for(const side of [-1,1]){
+        const e=side*10.7;
+        face(lit,'#6d8398',transit(d,e,-3.0),transit(next,e,-3),transit(next,e,.1),transit(d,e,.1));
+        beam(side<0?'#64e1ff':'#ef87b4',transit(d,e,-.44),transit(next,e,-.44),.67,6,neon);
+        beam('#b7c8c9',transit(d,e,2.85),transit(next,e,2.85),.40,5);
+        beam('#869daa',transit(d,e,.25),transit(d,e,2.85),.38,4);
+      }
+    }
+    for(let i=0;i<6;i++){
+      const d=-153+i*66;beam('#91b8c6',mast,transit(d,-10.7,1.8),.64,5);
+    }
+    // A glazed night train provides scale on the urban rail span.
+    for(let j=0;j<3;j++){
+      const d=44+j*26.4,a=transit(d,0,5.2),front=transit(d+1),back=transit(d-1);
+      const yaw=Math.atan2(front[0]-back[0],front[2]-back[2]);
+      plans.box(lit,'#c5cecb',...a,8.4,8,24.9,0,yaw);
+      for(const side of [-1,1]){
+        const sideBox=(material,c,along,y,width,height,length,lateral)=>{
+          const off=lateral*side;
+          plans.box(material,c,a[0]+Math.cos(yaw)*off+Math.sin(yaw)*along,a[1]+y,
+            a[2]-Math.sin(yaw)*off+Math.cos(yaw)*along,width,height,length,0,yaw);
+        };
+        sideBox(neon,'#ed729c',0,-1.7,.16,.67,24.7,4.23);
+        for(let w=0;w<5;w++)sideBox(neon,w===1?'#95b4b6':'#bce8df',-9.6+w*4.8,.85,.18,2.1,3.6,4.24);
+      }
+    }
+    for(const d of [-225,-122]){
+      beam('#6e8496',p(crossing,d,1),mast,5,8);
+      beam('#8cfff8',p(crossing-2,d,9),[mast[0]-2,mast[1],mast[2]],1.1,5,neon);
+    }
+    // Raised harbor loop above a night ferry basin. Broken highlights follow the quay wall.
+    const harbor=tex(512,256,(g,w,h)=>{
+      const grd=g.createLinearGradient(0,0,0,h);grd.addColorStop(0,'#182e43');grd.addColorStop(.54,'#254955');grd.addColorStop(1,'#233948');g.fillStyle=grd;g.fillRect(0,0,w,h);
+      for(let i=0;i<3900;i++){
+        const x=random()*w,y=random()*h;
+        g.fillStyle=['#375566','#273f50','#486b77','#263b4d'][i%4];g.fillRect(x,y,1+random()*13,random()*1.45);
+      }
+      for(let j=0;j<11;j++){
+        const band=random()*w,tint=['112,203,217','204,133,166','208,185,129'][j%3];
+        for(let i=0;i<65;i++){
+          const y=random()*h,spread=(.19+Math.sin(y*.012))*11;
+          g.fillStyle='rgba('+tint+','+(.06+random()*.17)+')';g.fillRect(band+(random()+random()-1)*spread,y,2+random()*14,1+random());
         }
       }
+    });
+    const basin=mat(T.MeshStandardMaterial,{map:harbor,roughness:.37,metalness:.24});
+    face(basin,'#c3d5de',[1360,-63,1130],[3220,-63,1130],[3220,-63,1880],[1360,-63,1880],[0,0,4,0,4,2,0,2]);
+    const halfWidth=track.width/2+track.curbWidth;
+    for(let s=-380;s<720;s+=65)for(const side of [-1,1]){
+      const d=side*(halfWidth),base=p(s,d,-5),foot=[base[0],-67,base[2]];
+      beam('#859298',foot,base,3.8,6);
+      const near=p(s,d*.7,-3);
+      beam('#71838d',[base[0],base[1]-18,base[2]],near,1.6,5);
+    }
+    const start=track.totalLength-260;
+    // Concrete stepped terraces, grounded stanchions, seat backs and a shaded canopy.
+    for(let row=0;row<7;row++){
+      const d=-136-row*5,y=6+row*3.3;
+      for(let j=0;j<15;j++){
+        const s=start+j*11;
+        face(lit,'#6d8390',p(s,d,y),p(s+11,d,y),p(s+11,d-5,y),p(s,d-5,y));
+        face(lit,'#3e5261',p(s,d,y-3.5),p(s+11,d,y-3.5),p(s+11,d,y),p(s,d,y));
+        if(j%3===0)beam('#697880',p(s,d,-62),p(s,d,y-.7),1.65,5);
+        for(let col=0;col<3;col++)if(random()<.83){
+          const a=s+1.4+3.25*col,suit=['#9dbecd','#af6b78','#548b95','#bd966f'][Math.floor(random()*4)];
+          beam(suit,p(a,d-2.1,y+.35),p(a,d-2.2,y+2.4),.77,5);
+          beam('#a89683',p(a,d-2.2,y+2.5),p(a,d-2.2,y+3.1),.50,5);
+        }
+      }
+    }
+    for(let j=0;j<5;j++){
+      const s=start+j*33;
+      beam('#455563',p(s,-174,-62),p(s,-174,43),2.0);
+      beam('#8498a4',p(s,-174,39),p(s,-148,46),1.2);
+      face(lit,'#4b6977',p(s,-175,43),p(s+33,-175,43),p(s+33,-144,46),p(s,-144,46));
+      beam('#60ccd3',p(s,-144,46),p(s+33,-144,46),.6,5,neon);
     }
   }else{
     const origin=track.sampleAtS(track.rampS);
@@ -160,12 +246,24 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
       }
       return h;
     }
-    const cols=desert?['#bd835f','#c88a60','#c38b65','#c58b61']:['#465d54','#50665b','#55685d','#536557'];
+    const cols=desert?['#bd835f','#c88a60','#c38b65','#c58b61']:['#496355','#68816c','#566f60','#607666'];
+    let groundSkin=lit;
+    if(mountain){
+      const moss=tex(160,160,(g,w,h)=>{
+        const data=g.createImageData(w,h);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+          const q=random(),grit=181+Math.sin(x*.104+Math.cos(y*.18))*13+Math.sin(y*.124+x*.067)*14+q*39;
+          const i=(y*w+x)*4;data.data.set([grit*.93,grit,grit*.9,255],i);
+        }
+        g.putImageData(data,0,0);
+      });
+      groundSkin=mat(T.MeshLambertMaterial,{map:moss});
+    }
     const stride=56, xs=Array.from({length:60},(_,i)=>(i-8)*stride), zs=Array.from({length:46},(_,i)=>(i-7)*stride);
     const landscape=zs.map(z=>xs.map(x=>[x,terrain(x,z),z]));
     for(let j=1;j<zs.length;j++)for(let i=1;i<xs.length;i++){
       const c=cols[Math.floor(random()*4)],a=landscape[j-1],b=landscape[j];
-      face(lit,c,a[i-1],b[i-1],b[i],a[i]);
+      face(groundSkin,c,a[i-1],b[i-1],b[i],a[i]);
     }
     const stoneMap=tex(256,256,(g,w,h)=>{
       const data=g.createImageData(w,h);
@@ -182,8 +280,44 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
       }
     });
     const stone=mat(T.MeshLambertMaterial,{map:stoneMap});
+    if(mountain){
+      // Continuous, eroded profiles and height-dependent snow keep adjacent summits connected.
+      const granite=new T.Color('#73858d'), snow=new T.Color('#d9e7e9'), c=new T.Color();
+      for(let layer=0;layer<3;layer++){
+        const radius=[3540,2820,2050][layer],n=288,rows=15;
+        const pos=[],uv=[],colors=[],indices=[];
+        for(let j=0;j<=rows;j++){
+          const u=j/rows;
+          for(let i=0;i<n;i++){
+            const a=i*Math.PI*2/n,v=a+layer*.731;
+            const ridge=.40+.28*Math.sin(v*5+1.3)+.10*Math.sin(v*13+.9)+.10*Math.cos(v*21-.7)+.08*Math.sin(v*36+1.2);
+            const spire=Math.pow(Math.abs(Math.sin(v*8+.73*Math.sin(v*3))),2)*152;
+            const peak=260+ridge*321+spire-layer*53;
+            const gully=Math.sin(v*33+u*2.9)*34+Math.cos(v*59-u*3.3)*11;
+            const r=radius-(1-u)**1.12*438+gully*(1-u*.70)+Math.sin(v*11)*59;
+            const h=-74+u**.89*(peak+74)+Math.sin(v*40+u*9)*8*Math.sin(u*Math.PI);
+            const x=1250+Math.cos(a)*r,z=900+Math.sin(a)*r;
+            pos.push(x,h,z);uv.push(v*36,u*4+.13*Math.sin(v*15));
+            const snowLine=234+layer*9+38*Math.sin(v*8+layer)+Math.sin(v*38+u*6)*27;
+            const g=Math.sin(v*33+u*.7);
+            const cap=T.MathUtils.smoothstep(h,snowLine+g*31,snowLine+g*31+18);
+            c.copy(granite).lerp(snow,cap).multiplyScalar(.91+.09*Math.cos(v*59+u*2)+layer*.011);
+            colors.push(c.r,c.g,c.b);
+            if(j){
+              const k=(j-1)*n+i,l=(j-1)*n+(i+1)%n;
+              indices.push(k,l,l+n,k,l+n,k+n);
+            }
+          }
+        }
+        const geometry=new T.BufferGeometry();
+        geometry.setAttribute('position',new T.Float32BufferAttribute(pos,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+        geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.setIndex(indices);
+        geometry.computeVertexNormals();plans.surface(stone,geometry);geometry.dispose();
+      }
+    }
+
     const ridgeColors=desert?['#b57e71','#b67b67','#cd835f']:['#718a98','#536e7c','#405c67'];
-    for(let layer=0;layer<3;layer++){
+    if(desert)for(let layer=0;layer<3;layer++){
       const peaks=[],n=59,r=3000-layer*480,phase=layer*.81;
       for(let i=0;i<n;i++){
         const a=(i/n*Math.PI*2)+phase,hr=(1+Math.sin(a*7+.7)+Math.sin(a*13)*.35)*70+random()*125;
@@ -291,13 +425,15 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
           for(let k=0;k<14;k++)face(lit,['#37675c','#487868','#598b75'][j],ring[k],ring[(k+1)%14],tip);
         }
       }
-      const s=track.rampS,d=track.width*.5+13;
+      const s=track.rampS,d=track.width*.5+39;
       for(const sign of [-1,1]){
         const e=sign*d;
         for(const along of [-120,120]){
           const k=s+along;
-          beam('#9ca8a1',p(k,e,-65),p(k,e,114),4.5);
-          beam('#cf7557',p(k,-d,103),p(k,d,103),3.5);
+          beam('#8c9b9a',p(k,e,-65),p(k,e*.96,114),3.75);
+          beam('#9da8a5',p(k,e,-11),p(k,e*.70,2),2.3);
+          beam('#667b80',p(k-4,e*1.01,-12),p(k+4,e*1.01,7),3.1);
+          if(sign===1)beam('#c3916b',p(k,-d*.97,103),p(k,d*.97,103),2.85);
           for(let j=0;j<9;j++){
             const a=along*j/9,b=along*(j+1)/9;
             const h=a=>40+73*(a/120)**2;
@@ -335,6 +471,69 @@ export function addLandscape({root,plans,track,p,lit,neon,mat,tex,random,city,de
         }
       });
       const vapor=mat(T.MeshBasicMaterial,{map:mistMap,transparent:true,depthWrite:false});
+      // The hanging valley above the east abutment spills into the bridge's meltwater channel.
+      // Coordinates here run along and across the bridge to keep the gorge outside both road decks.
+      const cliff=(f,d,h)=>[origin.x+f*origin.tx+d*origin.nx,h,origin.y+f*origin.ty+d*origin.ny];
+      const faceRock=['#839393','#a1a9a1','#718989','#96aba6','#809796','#abb7ac'];
+      const cuts=[[-2,-104,30],[20,-117,47],[49,-125,74],[79,-139,100],[109,-145,133],[141,-151,145],[177,-146,137],
+        [208,-139,156],[247,-135,161],[284,-132,135],[327,-129,117],[366,-114,85],[407,-111,53]];
+      const rockBand=[0,.23,.39,.46,.69,.80,.91,1];
+      const shelf=(pt,k,back=false)=>{
+        const t=rockBand[k],width=(back?-1:1)*(14*(1-t)+3.5*Math.sin(pt[0]*.12+k*.71))-(back?21:1);
+        return cliff(pt[0]+2.8*Math.sin(k*2.2+pt[0]*.028),pt[1]+width,-38+(38+pt[2])*t);
+      };
+      for(let j=1;j<cuts.length;j++){
+        const prev=cuts[j-1],next=cuts[j];
+        for(let k=1;k<rockBand.length;k++){
+          for(const side of [false,true]){
+            const a=shelf(prev,k-1,side),b=shelf(next,k-1,side),c=shelf(next,k,side),d=shelf(prev,k,side);
+            const mid=a.map((v,i)=>(v+b[i]+c[i]+d[i])/4);mid[0]-=2.4;mid[2]+=side?-2.5:2.5;
+            for(const [u,v,n] of [[a,b,0],[b,c,1],[c,d,0],[d,a,1]])face(stone,faceRock[(k+j%2+n)%6],u,v,mid);
+          }
+          if(j===1 || j===cuts.length-1){
+            const pt=j===1?prev:next;
+            face(stone,faceRock[k%6],shelf(pt,k-1),shelf(pt,k),shelf(pt,k,true),shelf(pt,k-1,true));
+          }
+        }
+        face(stone,j%4===0?'#a8b3a8':'#648275',shelf(prev,7),shelf(next,7),shelf(next,7,true),shelf(prev,7,true));
+      }
+      // Broken talus and alpine shrubs anchor the cliff face into the gorge.
+      for(let i=0;i<48;i++){
+        const pt=cuts[1+Math.floor(random()*(cuts.length-2))],f=pt[0]+(random()-.5)*27,d=pt[1]+random()*20;
+        const base=-24+random()*36,r=4+random()*12;
+        const points=Array.from({length:7},(_,j)=>cliff(f+Math.cos(j*.898)*r,d+Math.sin(j*.898)*r*.65,base));
+        const top=cliff(f+random()*4,d+3,base+r*(.65+random()*.6));
+        for(let j=0;j<7;j++)face(stone,faceRock[(i+j)%6],points[j],points[(j+1)%7],top);
+        if(i%6===0){
+          const pos=shelf(pt,7,true),h=7+random()*7;
+          plans.tube(lit,'#425e53',pos,[pos[0],pos[1]+h,pos[2]],h*.24,0,7);
+        }
+      }
+      const drop=(u,step)=>{
+        const [f,d,h,spread]=step;
+        return cliff(f+u*spread+Math.sin(u*9.3)*1.6,d+(f-108)*.04+Math.sin(u*3.2)*1.2,h+Math.cos(u*8.1)*1.15);
+      };
+      const ledges=[[146,-146,146,28],[130,-140,138,31],[120,-130,98,34],[110,-127,91,34],
+        [94,-112,47,38],[83,-106,43,37],[68,-98,9,42],[47,-103,-4,37],[14,-103,waterHeight(-103)+1,46]];
+      for(let j=1;j<ledges.length;j++){
+        const before=ledges[j-1],after=ledges[j];
+        for(let k=0;k<16;k++){
+          const u=k/8-1,v=u+.125;
+          face(current,j%2?'#d5faf5':'#fffdf2',drop(u,before),drop(v,before),drop(v,after),drop(u,after),
+            [k/16,j/3,(k+1)/16,j/3,(k+1)/16,(j+1)/3,k/16,(j+1)/3]);
+        }
+        if(before[2]-after[2]>22){
+          const [f,d,h,w]=after;
+          for(const offset of [-w*.5,w*.45]){
+            face(vapor,'#fff',cliff(f+offset-14,d-9,h-4),cliff(f+offset+14,d+11,h-4),cliff(f+offset+14,d+11,h+16),cliff(f+offset-14,d-9,h+16));
+          }
+          for(let i=0;i<18;i++){
+            const u=random()*1.9-.95,pt=drop(u,after),top=drop(u,before);
+            beam('#d3f0e8',pt,cliff(f+u*w-6,d+6,h+random()*3),.58,5,neon);
+            if(i%3===0)beam('#e3f7ec',top,pt,.57,5,neon);
+          }
+        }
+      }
       const steps=[[-545,145,33],[-491,140,34],[-475,126,38],[-463,88,43],[-449,86,45],[-438,61,40],[-423,59,41],[-405,12,48],[-392,10,46],[-380,-16,49],[-338,waterHeight(-338)+1,55]];
       for(let j=1;j<steps.length;j++){
         const [d0,y0,w0]=steps[j-1],[d1,y1,w1]=steps[j];

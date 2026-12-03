@@ -2,36 +2,43 @@ import * as T from '../../game/vendor/three.module.min.js';
 import { batch } from './meshBatch3d.js';
 import { getCarDef } from '../../game/src/data/cars.js';
 
-const enamel = new T.MeshPhongMaterial({vertexColors:true,shininess:64,specular:0x879eac,flatShading:true});
-const satin = new T.MeshPhongMaterial({vertexColors:true,shininess:12,specular:0x29363c,flatShading:true});
+const enamel = new T.MeshPhysicalMaterial({vertexColors:true,metalness:.38,roughness:.2,clearcoat:1,clearcoatRoughness:.07,envMapIntensity:1.15});
+const satin = new T.MeshStandardMaterial({vertexColors:true,metalness:.32,roughness:.48});
+const glazing = new T.MeshPhysicalMaterial({vertexColors:true,metalness:.15,roughness:.13,clearcoat:1,transparent:true,opacity:.57,depthWrite:false});
+const disc = new T.MeshStandardMaterial({vertexColors:true,metalness:.67,roughness:.31});
+disc.name='brake-disc';
 const light = new T.MeshBasicMaterial({vertexColors:true});
 const ghostSkin = new T.MeshBasicMaterial({color:0x39f5ff,transparent:true,opacity:.31,depthWrite:false});
-const glass='#1b3347',carbon='#20272d',alloy='#9cabb2',white='#e4eee9',tire='#171a1d';
+const glass='#395d6f',carbon='#20272d',alloy='#bfced0',white='#e4eee9',tire='#15191d';
 export function createCarMesh(id,{ghost=false}={}) {
   const car=getCarDef(id), paint=car.visual.primaryColor;
-  const {box,tube,face,build}=batch();
-  // Rings give the body a raked beltline, bevelled corners, shoulders and rocker panels.
+  const {box,tube,face,loft,ellipsoid,build}=batch();
   function hull(m,c,rings,offset=0) {
-    const skin=rings.map(([z,w,lo,hi])=>[
-      [-w*.86+offset,lo,z],[w*.86+offset,lo,z],[w+offset,lo+(hi-lo)*.28,z],
-      [w*.96+offset,hi-(hi-lo)*.22,z],[w*.75+offset,hi,z],[-w*.75+offset,hi,z],
-      [-w*.96+offset,hi-(hi-lo)*.22,z],[-w+offset,lo+(hi-lo)*.28,z]]);
-    for (let j=1;j<skin.length;j++) for(let i=0;i<8;i++) {
-      const k=(i+1)%8;
-      face(m,c,skin[j-1][i],skin[j-1][k],skin[j][k],skin[j][i]);
+    // Cubic Hermite interpolation sculpts the shoulder and bonnet between design stations.
+    const stations=[];
+    for(let i=0;i<rings.length-1;i++){
+      const a=rings[i],b=rings[i+1],p=rings[Math.max(0,i-1)],n=rings[Math.min(rings.length-1,i+2)];
+      const dz=b[0]-a[0];
+      for(let j=0;j<3;j++){
+        const t=j/3;
+        stations.push([a[0]+dz*t,...[1,2,3].map(k=>(2*t**3-3*t*t+1)*a[k]+(t**3-2*t*t+t)*dz*(b[k]-p[k])/(b[0]-p[0])+(-2*t**3+3*t*t)*b[k]+(t**3-t*t)*dz*(n[k]-a[k])/(n[0]-a[0]))]);
+      }
     }
-    for(let i=1;i<7;i++) {
-      face(m,c,skin[0][0],skin[0][i+1],skin[0][i]);
-      const r=skin.at(-1); face(m,c,r[0],r[i],r[i+1]);
-    }
+    stations.push(rings.at(-1));
+    const contour=[[-.82,0],[.82,0],[.95,.09],[1,.27],[.995,.55],[.97,.76],[.90,.92],[.70,.985],[.31,1],[0,1.012],[-.31,1],[-.70,.985],[-.90,.92],[-.97,.76],[-.995,.55],[-1,.27],[-.95,.09]];
+    loft(m,c,stations.map(([z,w,lo,hi])=>contour.map(([x,h])=>[x*w+offset,lo+(hi-lo)*h,z])));
   }
   function cockpit(w,lo,hi,tail,nose,roofColor) {
-    hull(enamel,glass,[[tail,w,lo-.2,lo+.7],[tail+6,w*.78,lo,hi],[nose-6,w*.74,lo,hi-.45],[nose,w,lo-.2,lo+.5]]);
+    const driverX=w*.30,y=lo+(hi-lo)*.50,z=(tail+nose)/2;
+    box(satin,carbon,driverX,lo+1,z-1,4.2,3.7,4);
+    ellipsoid(enamel,id==='vortex_x'?'#ffe352':'#ff8a3a',driverX,y,z+.8,1.75,1.8,1.75);
+    ellipsoid(satin,'#151f31',driverX,y+.18,z+1.26,1.77,.57,1.43);
+    hull(glazing,glass,[[tail,w,lo-.2,lo+.7],[tail+6,w*.78,lo,hi],[nose-6,w*.74,lo,hi-.45],[nose,w,lo-.2,lo+.5]]);
     for(let i=1;i<6;i++){
       const f=i/6, w0=w*(.83-.17*f);
       tube(satin,'#425362',[-w0,lo+.73+(hi-lo-.65)*f,tail+6*f],[w0,lo+.73+(hi-lo-.65)*f,tail+6*f],.085);
     }
-    box(enamel,roofColor,0,hi+.05,(tail+nose)/2,w*1.24,.42,nose-tail-12);
+    if(id!=='vortex_x')box(enamel,roofColor,0,hi+.10,(tail+nose)/2,w*1.14,.25,Math.max(1.2,nose-tail-13));
     for(const s of [-1,1]) tube(satin,carbon,[s*w*.8,lo,nose-7],[s*w*.73,hi,(nose+tail)/2],.38);
   }
   function wing(z,y,w,c=carbon) {
@@ -49,15 +56,19 @@ export function createCarMesh(id,{ghost=false}={}) {
   const radius=truck?5.8:formula?4.4:4.0, axle=truck?11:formula?10.8:9.7;
   function wheel(s,z) {
     const x=s*axle, r=radius, w=truck?5.4:4;
-    tube(satin,tire,[x-s*w/2,r,z],[x+s*w/2,r,z],r,r,16);
+    tube(satin,tire,[x-s*w/2,r,z],[x+s*w/2,r,z],r,r,24);
     const end=x+s*(w*.5+.04);
-    tube(satin,'#3d464b',[end-s*.2,r,z],[end,r,z],r*.69,r*.69,12);
-    tube(enamel,formula?'#e04935':id==='apex_gt'?'#bd7449':'#6c7778',[end,r,z],[end+s*.12,r,z],r*.49,r*.49,12);
-    for(let i=0;i<6;i++) {
-      const a=i*Math.PI/3, dy=Math.sin(a), dz=Math.cos(a);
-      tube(satin,alloy,[end+s*.18,r+dy*.5,z+dz*.5],[end+s*.18,r+dy*r*.64,z+dz*r*.64],.26);
+    tube(satin,'#56616b',[end-s*.2,r,z],[end,r,z],r*.78,r*.77,24);
+    tube(satin,'#171c24',[end,r,z],[end+s*.04,r,z],r*.70,r*.70,24);
+    tube(disc,'#687178',[end+s*.04,r,z],[end+s*.09,r,z],r*.61,r*.61,24);
+    box(light,'#ed4a31',end+s*.12,r+.8,z-r*.49,.24,r*.46,.56);
+    const spokes=truck?8:formula?11:7;
+    for(let i=0;i<spokes;i++)for(const fork of [-1,1]){
+      const a=i*Math.PI*2/spokes, tip=a+fork*.14;
+      tube(satin,alloy,[end+s*.3,r+Math.sin(a)*r*.18,z+Math.cos(a)*r*.18],
+        [end+s*.15,r+Math.sin(tip)*r*.74,z+Math.cos(tip)*r*.74],.16,.11,4);
     }
-    tube(enamel,carbon,[end,r,z],[end+s*.45,r,z],r*.2);
+    tube(enamel,carbon,[end+s*.16,r,z],[end+s*.47,r,z],r*.19);
     if(truck) for(let i=0;i<13;i++) {
       const a=i*Math.PI*2/13;
       box(satin,'#25292d',x,r+Math.cos(a)*r,z+Math.sin(a)*r,w+.3,.55,1.05,a);
@@ -159,6 +170,64 @@ export function createCarMesh(id,{ghost=false}={}) {
       box(light,'#e1ffff',s*7.5,gt?6.3:muscle?6.1:9.1,gt?19.9:muscle?21.2:18.05,4,.85,.65);
     }
     box(satin,carbon,0,5,21,10,2,.6);
+  }
+  // Exposed arch lips follow each wheel, independent of the main body shoulder.
+  for(const side of [-1,1]) {
+    if(!formula)for(const z of [-13,13]){
+      const r=radius+.42,x=side*(axle+(truck?2.76:2.05));
+      for(let i=0;i<12;i++){
+        const arc=k=>{const a=(k/12*1.12-.06)*Math.PI;return [x,radius+Math.sin(a)*r,z+Math.cos(a)*r];};
+        tube(enamel,truck?carbon:paint,arc(i),arc(i+1),truck?.59:.41,truck?.59:.41,6);
+      }
+    }
+    const x=side*(formula?8:truck?8.3:8.7),y=formula?3.75:truck?10.1:6.45;
+    tube(light,'#ddffff',[x-side*1.9,y,20.75],[x+side*.8,y+.17,20.6],.31,.36);
+    tube(light,'#8bf8ff',[x+side*.8,y+.17,20.6],[x+side*1.6,y+.58,18.8],.36,.32);
+    box(satin,carbon,side*(formula?8.0:10.5),truck?6.4:2.3,17,2.3,.58,7.3,-.10);
+  }
+  const rearY=truck?10:formula?5.3:6.6;
+  box(satin,carbon,0,rearY,-21.32,formula?7:18.3,1.3,.45);
+  box(light,'#ff303c',0,rearY+.12,-21.65,formula?6.3:17.8,.53,.24);
+  for(const x of [-7,-3.5,0,3.5,7])box(satin,carbon,x,truck?5:2.2,-19.2,.34,1.7,5.6,-.16);
+  // Painted race numbers retain crisp edges on the playable meshes and the showroom sheet.
+  const decalCanvas=document.createElement('canvas');decalCanvas.width=192;decalCanvas.height=144;
+  const ctx=decalCanvas.getContext('2d'),number={apex_gt:'07',vortex_x:'22',drift_86:'86',dune_ranger:'41',phantom_ev:'19',iron_bull:'55'}[id];
+  ctx.fillStyle='#e6eee9';ctx.fillRect(0,0,192,144);
+  ctx.fillStyle='#162835';ctx.fillRect(0,0,192,29);
+  ctx.fillStyle='#e1eee9';ctx.textAlign='center';ctx.font='bold 20px Arial';ctx.fillText('H O R I Z O N',96,22);
+  ctx.fillStyle='#122531';ctx.font='italic 900 110px Arial';ctx.fillText(number,93,126);
+  ctx.fillStyle=paint;ctx.fillRect(2,138,188,6);
+  const map=new T.CanvasTexture(decalCanvas);map.colorSpace=T.SRGBColorSpace;
+  const decal=new T.MeshStandardMaterial({map,metalness:.12,roughness:.21,vertexColors:true,side:T.DoubleSide});
+  const ly=truck?10.3:formula?6.2:proto?5.6:6.3,lx=truck?10.5:formula?9.85:proto?10.62:id==='iron_bull'?11.4:10.74;
+  for(const side of [-1,1]){
+    const xx=side*lx,at=(u,y)=>[xx+side*(.28-(y-ly)*.09),y,u*side];
+    face(decal,'#ffffff',at(2.7,ly-1.58),at(-2.7,ly-1.58),at(-2.7,ly+1.58),at(2.7,ly+1.58));
+    if(!formula && !truck){
+      face(enamel,id==='phantom_ev'?'#28cdbb':'#223447',at(7.8,ly-1.95),at(5.1,ly-1.95),at(-5.4,ly+.2),at(-5.2,ly+.61));
+      tube(satin,'#53616b',[side*6.5,3.65,-21.6],[side*6.5,3.65,-22.5],.83,.97,12);
+      tube(satin,'#10191e',[side*6.5,3.65,-22.5],[side*6.5,3.65,-22.62],.73,.73,12);
+    }
+    if(id!=='apex_gt'){
+      const rear=truck?8.6:formula?4.8:5.25;
+      box(satin,'#17232b',side*6.4,rear,-21.33,4.9,1.2,.22);
+      for(let i=0;i<5;i++)box(satin,'#6d7a80',side*(4.4+.9*i),rear,-21.45,.20,1.1,.17,0,0,side*.31);
+    }
+  }
+  const roofHeight=truck?19.38:proto?12.05:id==='apex_gt'?15.77:15.0;
+  if(!formula){
+    const w=truck?4.2:2.83,z=truck?1:proto?-.35:-4.5,length=truck?5.5:4.59;
+    face(decal,'#fff',[w,roofHeight,z-length/2],[-w,roofHeight,z-length/2],[-w,roofHeight,z+length/2],[w,roofHeight,z+length/2]);
+  }else{
+    face(decal,'#fff',[1.55,5.05,13],[-1.55,5.05,13],[-1.3,4.82,16.4],[1.3,4.82,16.4]);
+  }
+  if(!formula && !truck && !proto){
+    // The inset rear deck folds up against the tail lamp and down over the rear diffuser.
+    const rearWidth=id==='iron_bull'?10.35:9.7;
+    for(const side of [-1,1]){
+      tube(light,'#ff4955',[side*rearWidth,6.79,-21.47],[side*(rearWidth+1.06),7.09,-19.32],.24,.33,7);
+      tube(satin,'#283442',[side*(rearWidth+.3),4.25,-20.25],[side*(rearWidth+.4),4.6,-15.7],.28);
+    }
   }
   const root=build();
   if(ghost) for(const part of root.children) part.material=ghostSkin;

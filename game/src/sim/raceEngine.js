@@ -10,25 +10,29 @@ import { activateItem, createPowerupState, stepPowerups } from './powerupSystem.
 import { createStartLights, getGridSlot, releaseGrid, stepStartLights } from './startGridLaunch.js';
 import { createTrackModel } from './trackModel.js';
 import { stepDrafting, stepGears } from './slipstreamAndElevation.js';
+import { stepApex } from './namedCornersAndApex.js';
+import { COMPOUNDS } from './tireWearAndPitStop.js';
+import { weatherFront, stepFront, duel } from './weatherForecastAndRival.js';
+import { earnedMedal, recordLap } from './medalsAndTelemetry.js';
 import { createSectorTiming } from './sectorTiming.js';
 
 const VALID_MODES = new Set(['time_trial', 'race', 'practice', 'championship']);
-const VALID_WEATHERS = new Set(['sunny', 'rain', 'night']);
+const VALID_WEATHERS = new Set(['sunny', 'rain', 'night', 'dynamic']);
 const AI_NAMES = ['NOVA', 'BLITZ', 'APEX', 'DRIFT', 'TITAN'];
 
-const hudFields = 'lap bestLapMs nitroActive activeItem driftTier gear rpm airborne draftCharge drafting sector landingTimer padTimer'.split(' ');
-const rowFields = 'id name carDefId isPlayer rank finishTimeMs bestLapMs bankedDriftScore'.split(' ');
+const hudFields = 'lap bestLapMs nitroActive activeItem driftTier gear rpm airborne draftCharge drafting sector landingTimer padTimer compound tires tireTemp pitCompound pitTimer corner apexCombo apexTimer'.split(' ');
+const rowFields = 'id name carDefId isPlayer rank finishTimeMs bestLapMs bankedDriftScore compound'.split(' ');
 const pick = (car, keys) => Object.fromEntries(keys.map(key => [key, car[key]]));
 
-function buildParGhostFrames(track, carDefId, weather, seed) {
+function buildParGhostFrames(track, carDefId, weather) {
   const car = createCarState({ carDefId, ...track.sampleAtS(12), s: 12, weather });
   car.aiTier = 1;
   const racers = [car], tune = getEffectiveCarStats(carDefId);
   const recorder = createGhostRecorder({ sampleIntervalMs: 60, maxFrames: 2400 });
-  const rng = createRng(seed ^ 0x9e3779b9), dt = 1 / 60;
+  const dt = 1 / 60;
   stepLapTracking(racers, track, 0, 1, recorder);
   for (let tick = 1; tick <= 3600 && !car.finished; tick++) {
-    const input = computeAiInput(car, racers, null, track, rng, dt);
+    const input = computeAiInput(car, racers, null, track, null, dt);
     stepCarPhysics(car, input, track, weather, null, dt, tune);
     stepLapTracking(racers, track, tick * (dt * 1000), 1, recorder);
   }
@@ -39,10 +43,10 @@ export function createRaceEngine(options = {}) {
   const mode = VALID_MODES.has(options.mode) ? options.mode : 'race';
   const track = createTrackModel(getTrackDef(options.trackId)), length = track.totalLength;
   const playerId = getCarDef(options.carId).id;
-  const seed = Number.isFinite(options.seed) ? options.seed : 1, rng = createRng(seed);
-  let weather = VALID_WEATHERS.has(options.weather) ? options.weather : track.defaultWeather;
-  const laps = Number.isFinite(options.totalLaps) ? Math.floor(options.totalLaps) : 3;
-  const totalLaps = mode === 'practice' ? Infinity : laps > 0 ? laps : 3;
+  const rng = createRng(Number.isFinite(options.seed) ? options.seed : 1);
+  let front = weatherFront(VALID_WEATHERS.has(options.weather) ? options.weather : track.defaultWeather);
+  const requested = options.totalLaps;
+  const totalLaps = mode==='practice' ? Infinity : Number.isFinite(requested) && requested>=1 ? Math.floor(requested) : 3;
   const racers = [];
   const multiplayer = mode === 'race' || mode === 'championship';
   const grid = multiplayer ? 4 : 0;
@@ -52,89 +56,76 @@ export function createRaceEngine(options = {}) {
     const opponent = index < grid ? index : index - 1;
     const { s, d } = getGridSlot(track, index);
     const offset = multiplayer ? d : 0;
-    const position = track.sampleAtS(s, offset);
     const car = createCarState({
       id: isPlayer ? 'player' : 'ai_' + opponent,
       name: isPlayer ? 'YOU' : AI_NAMES[opponent],
       carDefId: isPlayer ? playerId : opponents[opponent].id,
-      isPlayer, ...position, s, d: offset, gridIndex: index, weather,
+      isPlayer, ...track.sampleAtS(s,offset), s, d: offset, gridIndex: index, weather:front.weather,
+      compound: isPlayer ? options.compound : front.weather === 'rain' ? 'wet' : 'hard',
     });
     car.z = car.groundZ = track.groundZ(s, offset);
     car.aiTier = isPlayer ? 0 : opponent;
     car.tune = getEffectiveCarStats(car.carDefId, isPlayer ? options.upgrades : undefined);
     car.nitro = 40;
+    stepApex(car,track,s,0);
     racers.push(car);
   }
   const player = racers[grid];
+  const round = Number.isInteger(options.round) ? Math.max(1,options.round) : 1;
+  const rival = racers.find(car => !car.isPlayer && car.aiTier === (round-1)%5);
+  const telemetry = [];
   const powerups = createPowerupState(track, mode);
   const ghostRecorder = mode === 'time_trial' ? createGhostRecorder({ sampleIntervalMs: 60 }) : null;
   let ghostFrames = null;
   if (ghostRecorder) {
     ghostFrames = options.ghostFrames?.length > 1 ? options.ghostFrames :
-      buildParGhostFrames(track, playerId, weather, seed);
+      buildParGhostFrames(track, playerId, front.weather);
   }
   let bestGhostMs = options.ghostFrames?.at(-1)?.t ?? Infinity;
-  let ghostStart = 0;
-  let phase = 'countdown';
   const start = createStartLights();
-  let elapsedMs = 0;
-  let completed = 0;
-  let ghostSample = null;
-  let resultsCache = null;
-  const personalBestBefore = options.personalBestMs > 0 ? options.personalBestMs : Infinity;
+  let phase='countdown', elapsedMs=0, result=null, ghostStart=0, ghostSample=null;
 
   let rankings = stepLapTracking(racers, track, 0, totalLaps, ghostRecorder);
 
   const updateSectors = createSectorTiming(racers, length);
   const simState = { trackModel: track, racers, powerups };
-  const audio = (type, detail) => powerups.audioEvents.push({ type, detail });
+  const audio = (type,detail) => powerups.audioEvents.push({type,detail});
 
   function setWeather(nextWeather) {
-    if (!VALID_WEATHERS.has(nextWeather)) return weather;
-    weather = nextWeather;
-    for (const car of racers) car.weather = weather;
-    return weather;
+    if (VALID_WEATHERS.has(nextWeather)) {
+      front=weatherFront(nextWeather,player.lap);
+      for (const car of racers) car.weather=front.weather;
+    }
+    return front.weather;
   }
 
   function setPaused(paused) {
-    if (paused && phase === 'racing') phase = 'paused';
-    else if (!paused && phase === 'paused') phase = 'racing';
+    if (phase==='racing' || phase==='paused') phase=paused ? 'paused' : 'racing';
   }
 
   function computeResults() {
-    if (resultsCache) return resultsCache;
+    if (result) return result;
     phase = 'finished';
     audio('finish', { rank: player.rank });
     const fastest = rankings.filter(r => Number.isFinite(r.bestLapMs)).sort((a, b) => a.bestLapMs - b.bestLapMs)[0];
-    const isNewBestLap = Number.isFinite(player.bestLapMs) && player.bestLapMs < personalBestBefore;
-    let creditsEarned = Math.round(player.bankedDriftScore * DRIFT_SCORE_TO_CREDITS_RATE);
-    if (multiplayer) {
-      creditsEarned += RACE_REWARD_CREDITS[player.rank - 1] ?? 100;
-      if (fastest === player || isNewBestLap) creditsEarned += BEST_LAP_BONUS_CREDITS;
-    } else if (mode === 'time_trial') {
-      creditsEarned += 150 + (isNewBestLap ? BEST_LAP_BONUS_CREDITS : 0);
-    } else {
-      creditsEarned += player.lapTimes.length * 50;
-    }
-
-    resultsCache = {
-      finished: true,
-      mode,
-      trackId: track.id,
-      weather,
+    const isNewBestLap = Number.isFinite(player.bestLapMs) && player.bestLapMs < (options.personalBestMs > 0 ? options.personalBestMs : Infinity);
+    const resultDuel = duel(player,rival,true);
+    let creditsEarned = Math.round(player.bankedDriftScore*DRIFT_SCORE_TO_CREDITS_RATE) + (resultDuel?.bonus || 0);
+    if (multiplayer) creditsEarned += RACE_REWARD_CREDITS[player.rank-1] ?? 100;
+    else creditsEarned += mode==='practice' ? player.lapTimes.length*50 : 150;
+    if (mode!=='practice' && (isNewBestLap || multiplayer && fastest===player)) creditsEarned += BEST_LAP_BONUS_CREDITS;
+    result = {
+      rival: resultDuel, telemetry, medal: earnedMedal(track.id,player.bestLapMs),
+      finished:true, mode, trackId:track.id, weather:front.weather,
       rankings: rankings.map(car => ({ ...pick(car, rowFields), lapTimes: car.lapTimes.slice() })),
       sectorBest: player.sectorBest.slice(), sectorLaps: player.sectorLaps.map(lap => lap.slice()),
-      fastestLapId: fastest?.id ?? null,
-      fastestLapMs: fastest?.bestLapMs ?? null,
-      fastestLapRacer: fastest?.name ?? null,
+      fastestLapId: fastest?.id ?? null, fastestLapMs: fastest?.bestLapMs ?? null, fastestLapRacer: fastest?.name ?? null,
       playerRank: player.rank,
       playerBestLapMs: player.bestLapMs,
       driftScore: player.bankedDriftScore,
-      creditsEarned,
-      isNewBestLap,
-      ghostFrames,
+      creditsEarned, isNewBestLap, ghostFrames,
     };
-    return resultsCache;
+    return result;
   }
 
   function finishNow() {
@@ -162,6 +153,7 @@ export function createRaceEngine(options = {}) {
 
     elapsedMs += dt * 1000;
 
+    if (front.mode === 'dynamic') stepFront(front, player.lap, Math.max(0,player.totalProgress)%length/length, dt);
     stepDrafting(racers, length, dt);
     const packMiddle = rankings[Math.floor(racers.length / 2)].totalProgress;
     for (const car of racers) {
@@ -178,12 +170,13 @@ export function createRaceEngine(options = {}) {
         continue;
       }
       if (!car.isPlayer) {
-        const distanceBack = packMiddle - car.totalProgress;
-        car.paceAssist = clamp(1 + distanceBack / 3300, 0.96, 1.12);
+        car.paceAssist = clamp(1+(packMiddle-car.totalProgress)/3300,0.96,1.12);
       }
+      car.wetness = front.wetness; car.nightness = front.nightness;
+      car.weather = front.weather;
       const input = car.isPlayer ? playerInput : computeAiInput(car, racers, powerups.hazards, track, rng, dt);
-      if (input?.useItem && car.activeItem) activateItem(car, simState);
-      stepCarPhysics(car, input, track, weather, null, dt, car.tune);
+      if (input?.useItem) activateItem(car, simState);
+      stepCarPhysics(car, input, track, front.weather, null, dt, car.tune);
     }
 
     resolveCarCollisions(racers);
@@ -191,8 +184,9 @@ export function createRaceEngine(options = {}) {
     updateSectors(elapsedMs);
     stepPowerups(simState, dt, rng);
 
-    if (player.lapTimes.length > completed) {
-      completed = player.lapTimes.length;
+    if (player.lapTimes.length > telemetry.length) {
+      const completed = player.lapTimes.length;
+      telemetry.push(recordLap(player));
       if (!player.finished) audio('lap', { lap: player.lap });
       if (ghostRecorder) {
         const lapMs = player.lapTimes.at(-1);
@@ -219,20 +213,15 @@ export function createRaceEngine(options = {}) {
 
   function getHudSnapshot() {
     const lapTimeMs = Math.max(0, elapsedMs - player.lapStartTime);
-    let splitDeltaMs = null;
-    if (mode === 'time_trial' && ghostSample && Number.isFinite(ghostSample.s)) {
-      const speedRef = Math.max(240, player.speed || 350);
-      const sDiff = player.s - ghostSample.s;
-      const halfL = length * 0.5;
-      const wrappedDiff = sDiff > halfL ? sDiff - length : sDiff < -halfL ? sDiff + length : sDiff;
-      splitDeltaMs = Math.round((-wrappedDiff / speedRef) * 1000);
-    }
-
-    const countdownBucket = phase === 'countdown' ? Math.max(1, start.lights) : 0;
+    const difference = ghostSample ? player.s - ghostSample.s : 0;
+    const wrapped = Math.abs(difference) <= length/2 ? difference : difference - Math.sign(difference)*length;
+    const splitDeltaMs = ghostSample ? Math.round(-wrapped / Math.max(240,player.speed || 350)*1000) : null;
+    const lights = phase === 'countdown' ? Math.max(1,start.lights) : 0;
     return {
-      ...pick(player, hudFields), phase, mode, weather, trackId: track.id,
-      countdown: countdownBucket, launchLights: countdownBucket, launchRpm: start.rpm, launchSweet: start.sweet,
-      countdownLabel: phase === 'countdown' ? String(countdownBucket) : elapsedMs < 700 && phase === 'racing' ? 'GO!' : '',
+      ...pick(player, hudFields), phase, mode, weather:front.weather, trackId: track.id,
+      rival: duel(player,rival), forecast:front.forecast,
+      countdown: lights, launchLights: lights, launchRpm: start.rpm, launchSweet: start.sweet,
+      countdownLabel: phase === 'countdown' ? String(lights) : elapsedMs < 700 && phase === 'racing' ? 'GO!' : '',
       perfectLaunch: start.perfect && elapsedMs < 1250, playerFinished: player.finished,
       position: player.rank || 1, totalRacers: racers.length, totalLaps: Number.isFinite(totalLaps) ? totalLaps : null,
       raceTimeMs: elapsedMs, lapTimeMs, splitDeltaMs, sectors: player.sectors.slice(), nitro: Math.round(player.nitro),
@@ -247,12 +236,16 @@ export function createRaceEngine(options = {}) {
   }
 
   return {
-    mode, trackModel: track, racers, playerCar: player, powerups,
-    get weather() { return weather; },
+    ...simState, mode, playerCar:player,
+    get weather() { return front.weather; },
+    get weatherMode() { return front.mode; },
+    get wetness() { return front.wetness; },
+    get nightness() { return front.nightness; },
+    setPitCompound(id) { if (COMPOUNDS.includes(id)) player.pitCompound = id; return player.pitCompound; },
     get phase() { return phase; },
     get ghostSample() { return ghostSample; },
     setWeather, setPaused, finishNow, step, getHudSnapshot,
     skipCountdown() { if (phase === 'countdown') phase = 'racing'; },
-    drainAudioEvents: () => powerups.audioEvents.splice(0), getResultsSnapshot: () => resultsCache,
+    drainAudioEvents: () => powerups.audioEvents.splice(0), getResultsSnapshot: () => result,
   };
 }

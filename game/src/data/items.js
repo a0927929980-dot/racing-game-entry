@@ -1,3 +1,4 @@
+import { indexById } from '../core/records.js';
 export const ITEM_CATEGORIES = Object.freeze(['boost', 'defense', 'hazard', 'attack', 'utility']);
 
 function powerup(id, nameCn, nameEn, shortLabel, icon, color, glowColor, category, weights, params) {
@@ -27,8 +28,7 @@ export const ITEMS = Object.freeze([
 ]);
 
 export const ITEM_IDS = Object.freeze(ITEMS.map(item => item.id));
-export const ITEM_BY_ID = Object.freeze(Object.assign(Object.create(null),
-  Object.fromEntries(ITEMS.map(item => [item.id, item]))));
+export const ITEM_BY_ID = indexById(ITEMS);
 
 export function getItemDef(id) {
   return typeof id === 'string' ? ITEM_BY_ID[id] ?? null : null;

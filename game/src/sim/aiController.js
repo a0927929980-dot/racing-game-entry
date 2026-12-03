@@ -1,19 +1,16 @@
-import { angleDiff, clamp, lerpAngle } from '../core/math.js';
+import { aiPitLine } from './tireWearAndPitStop.js';
+import { indexById, record } from '../core/records.js';
+import { angleDiff, clamp, dist, lerpAngle } from '../core/math.js';
 import { getCarDef } from '../data/cars.js';
 
-function driver(id, nameEn, nameCn, pace, corner, lookahead, nitroThreshold) {
-  return Object.freeze({ id, nameEn, nameCn, pace, corner, lookahead, nitroThreshold });
-}
-
 export const AI_PERSONALITIES = Object.freeze([
-  driver('ace', 'Apex Ace', '王牌车手', 1.015, 1.00, 108, 35),
-  driver('aggressive', 'Aggressive Charger', '激进先锋', 1.025, 0.96, 94, 20),
-  driver('technical', 'Corner Technician', '弯道大师', 0.995, 1.04, 104, 45),
-  driver('steady', 'Steady Cruiser', '稳健巡航', 0.985, 0.98, 100, 55),
-  driver('rookie', 'Rookie Challenger', '新锐车手', 0.975, 0.96, 112, 70),
-]);
-export const AI_PERSONALITY_BY_ID = Object.freeze(Object.assign(Object.create(null),
-  Object.fromEntries(AI_PERSONALITIES.map(p => [p.id, p]))));
+  ['ace','Apex Ace','王牌车手',1.015,1,108,35],
+  ['aggressive','Aggressive Charger','激进先锋',1.025,.96,94,20],
+  ['technical','Corner Technician','弯道大师',.995,1.04,104,45],
+  ['steady','Steady Cruiser','稳健巡航',.985,.98,100,55],
+  ['rookie','Rookie Challenger','新锐车手',.975,.96,112,70],
+].map(row => record('id nameEn nameCn pace corner lookahead nitroThreshold', row)));
+export const AI_PERSONALITY_BY_ID = indexById(AI_PERSONALITIES);
 
 export function getAiPersonality(car) {
   const index = car?.aiTier ?? car?.aiIndex ?? Number(car?.id?.match(/(\d+)$/)?.[1] ?? car?.gridIndex ?? 0);
@@ -24,15 +21,10 @@ const memory = new WeakMap();
 const neutral = { throttle: 0, brake: 0, steer: 0, drift: false, nitro: false, useItem: false };
 const horizons = [0, 35, 85, 155, 240, 320];
 
-function forwardGap(from, to, length) {
-  return ((to - from) % length + length) % length;
-}
-
 function recoverStalledCar(car, track, mem, dt) {
   mem.interval += dt;
   if (mem.interval >= 1.2) {
-    const delta = angleDiff(mem.lastS * Math.PI * 2 / track.totalLength,
-      car.s * Math.PI * 2 / track.totalLength) * track.totalLength / (Math.PI * 2);
+    const length=track.totalLength, delta=(car.s-mem.lastS + length*1.5)%length - length/2;
     if (delta < 25) mem.recovery = 0.62;
     mem.interval = 0;
     mem.lastS = car.s;
@@ -82,17 +74,17 @@ export function computeAiInput(car, racers, hazards, track, rng, dt) {
   const profile = getAiPersonality(car);
   const phys = getCarDef(car.carDefId).physics;
   const margin = track.width * 0.5 - 18;
-  const offTrack = Math.abs(car.d) > margin + 22;
+  const pit = aiPitLine(car,track);
+  const offTrack = pit === null && Math.abs(car.d) > margin + 22;
   let targetD = clamp(track.sampleAtS(car.s + 70).curvature * 1200, -12, 12);
-  let ahead = Infinity;
-  let behind = Infinity;
-  let close = Infinity;
+  let ahead=Infinity, behind=Infinity, close=Infinity;
+  const gapTo = s => ((s-car.s)%track.totalLength + track.totalLength)%track.totalLength;
   for (const rival of racers || []) {
     if (!rival || rival.id === car.id || rival.finished || rival.phantomTimer > 0) continue;
-    const gap = forwardGap(car.s, rival.s, track.totalLength);
+    const gap = gapTo(rival.s);
     ahead = Math.min(ahead, gap);
     behind = Math.min(behind, track.totalLength - gap);
-    close = Math.min(close, Math.hypot(rival.x - car.x, rival.y - car.y));
+    close = Math.min(close, dist(rival,car));
     if (gap > 3 && gap < 160 && Math.abs(targetD - rival.d) < 38) {
       const side = rival.d >= 0 ? -1 : 1;
       targetD += side * 41 * (1 - gap / 200);
@@ -101,7 +93,7 @@ export function computeAiInput(car, racers, hazards, track, rng, dt) {
 
   let hazard = Infinity;
   function avoid(obstacle) {
-    const gap = forwardGap(car.s, obstacle.s, track.totalLength);
+    const gap = gapTo(obstacle.s);
     if (gap < 5 || gap > 210) return;
     hazard = Math.min(hazard, gap);
     if (Math.abs(targetD - obstacle.d) > obstacle.radius + 24) return;
@@ -113,10 +105,8 @@ export function computeAiInput(car, racers, hazards, track, rng, dt) {
     for (const puddle of track.puddles || []) if (!puddle.rainOnly || car.weather === 'rain') avoid(puddle);
   }
 
-  const pace = car.paceAssist || 1;
-  const baseMax = (phys.maxSpeed * 0.33 + 490 * 0.67) * profile.pace * pace;
+  let targetSpeed = (phys.maxSpeed * 0.33 + 490 * 0.67) * profile.pace * (car.paceAssist || 1);
   const turnRate = phys.handling * profile.corner * (car.weather === 'rain' ? 0.83 : 0.91);
-  let targetSpeed = baseMax;
   let bend = 0;
   for (const distance of horizons) {
     const curvature = Math.abs(track.sampleAtS(car.s + distance).curvature);
@@ -127,10 +117,11 @@ export function computeAiInput(car, racers, hazards, track, rng, dt) {
   }
 
   const look = (profile.lookahead + car.speed * 0.18) * (offTrack || bend > 0.007 ? 0.72 : 1);
-  const target = track.sampleAtS(car.s + look, offTrack ? 0 : clamp(targetD, -margin, margin));
+  const target = track.sampleAtS(car.s + look, pit ?? (offTrack ? 0 : clamp(targetD, -margin, margin)));
   const desired = Math.atan2(target.y - car.y, target.x - car.x);
   const error = angleDiff(car.angle, desired);
   const steer = clamp(error * 2.55, -1, 1);
+  if (pit !== null) targetSpeed = Math.min(targetSpeed, 340);
   if (offTrack) targetSpeed = Math.min(targetSpeed, 280);
   if (Math.abs(error) > 1.5) targetSpeed = 100;
   const extra = car.speed - targetSpeed;

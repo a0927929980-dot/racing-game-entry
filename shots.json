@@ -1,6 +1,6 @@
 [
-  {"name":"1-race-cover.jpg","scene":"cover","mode":"race","trackId":"night_city","weather":"night","carId":"apex_gt","seed":4810,"variant":40,"tick":1757},
-  {"name":"2-mountain-combat.jpg","scene":"combat","mode":"race","trackId":"rainy_mountain","weather":"rain","carId":"dune_ranger","seed":1461,"tick":636,"lane":"pack"},
+  {"name":"1-race-cover.jpg","scene":"cover","mode":"race","trackId":"night_city","weather":"night","carId":"apex_gt","seed":3996,"variant":36,"tick":1931,"compound":"soft","splitTarget":253,"heatOffset":0.005,"trafficGap":47},
+  {"name":"2-mountain-combat.jpg","scene":"combat","mode":"race","trackId":"rainy_mountain","weather":"dynamic","carId":"dune_ranger","seed":2499,"tick":1944,"lane":"wall","compound":"wet"},
   {"name":"3-garage-lineup.jpg","scene":"garage"},
-  {"name":"4-photo-finish.jpg","scene":"finish","mode":"championship","trackId":"desert_offroad","weather":"sunny","carId":"drift_86","seed":28}
+  {"name":"4-photo-finish.jpg","scene":"finish","mode":"championship","trackId":"desert_offroad","weather":"sunny","carId":"drift_86","seed":113,"compound":"soft"}
 ]

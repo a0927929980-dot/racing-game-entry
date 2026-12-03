@@ -1,6 +1,9 @@
 import { clamp, lerp, lerpAngle, wrapAngle } from '../core/math.js';
 import { getCarDef } from '../data/cars.js';
 import { getEffectiveCarStats } from '../data/upgrades.js';
+import { isRecord } from '../core/records.js';
+import { mountTires, pitOpen, stepTires, tireGrip } from './tireWearAndPitStop.js';
+import { stepApex } from './namedCornersAndApex.js';
 import { stepGears, stepRoadFeatures } from './slipstreamAndElevation.js';
 
 export const CAR_RADIUS = 16;
@@ -15,9 +18,10 @@ const turboAccel = [1, 1.20, 1.32, 1.45];
 const weathers = new Set(['sunny', 'rain', 'night']);
 const finite = value => Number.isFinite(value) ? value : 0;
 const axis = (value, min = 0) => clamp(typeof value === 'boolean' ? Number(value) : finite(value), min, 1);
-const timers = ['shieldTimer', 'phantomTimer', 'magnetTimer', 'spinTimer', 'slowTimer', 'miniTurboTimer',
-  'boostTimer', 'wobbleTimer', 'wallHitTimer', 'contactTimer', 'cornerEntryBonus', 'cornerSetup', 'landingTimer', 'padTimer'];
-const stoppedTimers = Object.fromEntries(timers.map(key => [key, 0]));
+const timers = 'shield phantom magnet spin slow miniTurbo boost wobble wallHit contact landing pad'.split(' ').map(key => key+'Timer')
+  .concat('cornerEntryBonus','cornerSetup');
+const zeros = fields => Object.fromEntries(fields.map(key => [key,0]));
+const idle = zeros([...timers, ...'vx vy vz speed steerAngle visualSlipAngle driftDir driftTime driftTier driftScore bankedDriftScore nitro miniTurboTier contactSide maxSector lapStartTime totalProgress trackIdx draftCharge brake pitStops pitTimer apexCombo apexTimer shiftPop groundZ z'.split(' ')]);
 
 function projectCar(car, track, barrier) {
   if (!track) return null;
@@ -36,20 +40,22 @@ function clearDrift(car) {
 }
 
 export function createCarState(src = {}) {
-  if (!src || typeof src !== 'object' || Array.isArray(src)) src = {};
+  if (!isRecord(src)) src = {};
   const isPlayer = Boolean(src.isPlayer);
   const id = typeof src.id === 'string' && src.id ? src.id : isPlayer ? 'player' : 'racer';
-  return {
-    id, name: typeof src.name === 'string' && src.name ? src.name : id, isPlayer, carDefId: getCarDef(src.carDefId).id,
-    x: finite(src.x), y: finite(src.y), angle: wrapAngle(finite(src.angle)), vx: 0, vy: 0, speed: 0, steerAngle: 0,
-    s: finite(src.s), d: finite(src.d), gridIndex: Number.isInteger(src.gridIndex) ? Math.max(0, src.gridIndex) : 0,
-    weather: weathers.has(src.weather) ? src.weather : 'sunny', surface: 'track', inPuddle: false, visualSlipAngle: 0,
-    drifting: false, driftDir: 0, driftTime: 0, driftTier: 0, driftScore: 0, bankedDriftScore: 0,
-    nitro: 0, nitroActive: false, activeItem: null, ...stoppedTimers, miniTurboTier: 0, slowMult: 1, contactSide: 0,
-    lap: 1, maxSector: 0, lapStartTime: 0, lapTimes: [], bestLapMs: null, finished: false, finishTimeMs: null,
-    totalProgress: 0, rank: 1, trackIdx: 0, paceAssist: 1, drafting: false, draftCharge: 0,
-    gear: 1, rpm: 950, shiftPop: 0, groundZ: 0, z: 0, vz: 0, airborne: false,
+  const car = {
+    ...idle, id, name: typeof src.name === 'string' && src.name ? src.name : id, isPlayer,
+    carDefId: getCarDef(src.carDefId).id, angle: wrapAngle(finite(src.angle)),
+    x: finite(src.x), y: finite(src.y), s: finite(src.s), d: finite(src.d),
+    gridIndex: Number.isInteger(src.gridIndex) ? Math.max(0, src.gridIndex) : 0,
+    weather: weathers.has(src.weather) ? src.weather : 'sunny', surface: 'track', inPuddle: false,
+    drifting: false, nitroActive: false, drafting: false, airborne: false, finished: false,
+    activeItem: null, bestLapMs: null, finishTimeMs: null, lapTimes: [],
+    slowMult: 1, lap: 1, rank: 1, paceAssist: 1, gear: 1, rpm: 950,
   };
+  mountTires(car, src.compound);
+  car.pitCompound = car.compound;
+  return car;
 }
 
 function drift(car, held, steer, forward, phys, dt) {
@@ -107,13 +113,15 @@ function barrierContact(car, track, barrier, dt) {
 }
 
 export function stepCarPhysics(car, input, track, weather, upgrades, dt, prepared) {
-  if (!car || typeof car !== 'object' || Array.isArray(car)) return car;
+  if (!isRecord(car)) return car;
   dt = clamp(finite(dt), 0, 0.05);
   car.weather = weathers.has(weather) ? weather : track?.defaultWeather || 'sunny';
   if (!dt) return car;
   const { physics: phys, effects } = prepared ?? getEffectiveCarStats(car.carDefId, upgrades);
   let throttle = axis(input?.throttle), brake = axis(input?.brake), steer = axis(input?.steer, -1);
-  const rain = car.weather === 'rain';
+  car.brake = brake;
+  const wetness = car.wetness ?? Number(car.weather === 'rain');
+  const rain = wetness > 0.45;
   for (const key of timers) car[key] = Math.max(0, finite(car[key]) - dt);
   if (!car.miniTurboTimer) car.miniTurboTier = 0;
   if (!car.slowTimer) car.slowMult = 1;
@@ -121,7 +129,8 @@ export function stepCarPhysics(car, input, track, weather, upgrades, dt, prepare
 
   const barrier = (track?.width || 150) / 2 + (track?.curbWidth || 14) + 6;
   const p = projectCar(car, track, barrier);
-  const base = p?.offTrack ? 'offroad' : p?.onCurb ? 'curb' : 'track';
+  const inPit = p && pitOpen(track.pitLane,p.s) && p.d >= track.width / 2;
+  const base = inPit ? 'track' : p?.offTrack ? 'offroad' : p?.onCurb ? 'curb' : 'track';
   car.inPuddle = !car.airborne && !car.phantomTimer && Boolean(track?.puddles.some(p =>
     (!p.rainOnly || rain) && Math.hypot(car.x - p.x, car.y - p.y) < p.radius));
   car.surface = car.inPuddle ? 'puddle' : base;
@@ -165,7 +174,7 @@ export function stepCarPhysics(car, input, track, weather, upgrades, dt, prepare
   const hx = Math.cos(car.angle), hy = Math.sin(car.angle);
   let forward = car.vx * hx + car.vy * hy;
   const lateral = -car.vx * hy + car.vy * hx;
-  const wetGrip = rain ? 1 - 0.20 * (1 - effects.surfacePenaltyReduction) : car.weather === 'night' ? 0.97 : 1;
+  const wetGrip = (1 - 0.20 * wetness * (1 - effects.surfacePenaltyReduction) - 0.03 * (car.nightness ?? Number(car.weather === 'night'))) * tireGrip(car,car.inPuddle ? 1 : wetness);
   const lateralGrip = clamp(phys.lateralGrip * grip * wetGrip * (car.phantomTimer ? 1.25 : 1) * (car.wobbleTimer ? 0.72 : 1), 0.15, 0.99);
   const slide = lateral * Math.exp(-(car.drifting ? 5.2 : 14) * lateralGrip * dt);
   if (car.drifting && throttle) forward += 0.35 * (Math.abs(lateral) - Math.abs(slide));
@@ -184,12 +193,12 @@ export function stepCarPhysics(car, input, track, weather, upgrades, dt, prepare
   const status = (car.magnetTimer ? 1.28 : 1) * (car.phantomTimer ? 1.22 : 1) *
     (car.slowTimer ? clamp(car.slowMult, 0.25, 1) : 1) * (car.spinTimer ? 0.45 : 1);
   const limit = phys.maxSpeed * car.paceAssist * (1 + 0.14 * car.draftCharge) * (car.cornerEntryBonus ? 1.09 : 1) *
-    surfaceLimit * (rain ? 0.96 : 1) * (car.nitroActive ? 1.30 : 1) * turboSpeed[tier] * (car.boostTimer ? 1.45 : 1) * status;
+    surfaceLimit * (1 - 0.04 * wetness) * (car.nitroActive ? 1.30 : 1) * turboSpeed[tier] * (car.boostTimer ? 1.45 : 1) * status;
   if (kick) forward = Math.min(limit, forward + kick);
   const launch = car.carDefId === 'phantom_ev' && forward < phys.maxSpeed * 0.45 ? 1.18 : 1;
   const accel = phys.accel * (car.nitroActive ? 1.40 : 1) * turboAccel[tier] * (car.boostTimer ? 1.60 : 1) * launch * car.paceAssist;
   if (throttle && forward < limit) forward = Math.min(limit, forward + throttle * accel * dt);
-  if (brake) forward = forward > 15 ? Math.max(0, forward - brake * phys.brakeDecel * (rain ? 0.90 : 1) * dt)
+  if (brake) forward = forward > 15 ? Math.max(0, forward - brake * phys.brakeDecel * (1 - 0.10 * wetness) * dt)
     : Math.max(-phys.maxSpeed * 0.35, forward - brake * phys.accel * 0.55 * dt);
   forward *= Math.exp(-drag * (throttle || brake ? 0.12 : 1.8) * dt);
   if (forward > limit) forward = lerp(forward, limit, clamp(dt * 6, 0, 1));
@@ -202,9 +211,12 @@ export function stepCarPhysics(car, input, track, weather, upgrades, dt, prepare
   car.speed = Math.hypot(car.vx, car.vy);
   if (track) {
     projectCar(car, track, barrier);
-    if (Math.abs(car.d) > barrier) barrierContact(car, track, barrier, dt);
+    const wall = car.d > 0 && pitOpen(track.pitLane,car.s) ? track.pitLane.d + track.pitLane.width / 2 : barrier;
+    if (Math.abs(car.d) > wall) barrierContact(car, track, wall, dt);
+    if (track.corners?.length) stepApex(car,track,p.s,dt);
     if (track.groundZ) stepRoadFeatures(car, track, p.s, dt);
   }
+  stepTires(car,track,p?.s,dt);
   stepGears(car, dt);
   return car;
 }
@@ -219,66 +231,39 @@ export function resolveCarCollisions(racers) {
     car.vy = limit(car.vy);
     car.speed = Math.hypot(car.vx, car.vy);
   }
-  const minDist = CAR_RADIUS * 2;
-  const minDistSq = minDist * minDist;
-  const restitution = 0.45;
-
-  for (let pass = 0; pass < 64; pass++) {
-    let anyOverlap = false;
-
-    for (let i = 0; i < active.length - 1; i++) {
-      const a = active[i];
-      for (let j = i + 1; j < active.length; j++) {
-        const b = active[j];
-        if (Math.abs((a.z - a.groundZ) - (b.z - b.groundZ)) > 13) continue;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const distSq = dx * dx + dy * dy;
-        if (!Number.isFinite(distSq) || distSq >= minDistSq) continue;
-
-        anyOverlap = true;
-        let nx;
-        let ny;
-        let dist;
-        if (distSq < 1e-8) {
-          const fallbackAngle = finite(a.angle) + (i * 2.3999632 + j * 1.0471975);
-          nx = Math.cos(fallbackAngle);
-          ny = Math.sin(fallbackAngle);
-          dist = 0;
-        } else {
-          dist = Math.sqrt(distSq);
-          nx = dx / dist;
-          ny = dy / dist;
-        }
-
-        if (pass === 0) {
-          a.contactSide = Math.sign(Math.cos(a.angle) * ny - Math.sin(a.angle) * nx) || 1;
-          b.contactSide = Math.sign(Math.sin(b.angle) * nx - Math.cos(b.angle) * ny) || -1;
-          a.contactTimer = b.contactTimer = 0.22;
-        }
-        const overlap = minDist - dist;
-        const invMassA = 1 / getCarDef(a.carDefId).physics.mass;
-        const invMassB = 1 / getCarDef(b.carDefId).physics.mass;
-        const invSum = invMassA + invMassB;
-
-        a.x -= nx * overlap * (invMassA / invSum);
-        a.y -= ny * overlap * (invMassA / invSum);
-        b.x += nx * overlap * (invMassB / invSum);
-        b.y += ny * overlap * (invMassB / invSum);
-
-        const relVn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-        if (relVn < 0) {
-          const impulse = -(1 + restitution) * relVn / invSum;
-          a.vx = limit(a.vx - impulse * invMassA * nx);
-          a.vy = limit(a.vy - impulse * invMassA * ny);
-          b.vx = limit(b.vx + impulse * invMassB * nx);
-          b.vy = limit(b.vy + impulse * invMassB * ny);
-          a.speed = Math.hypot(a.vx, a.vy);
-          b.speed = Math.hypot(b.vx, b.vy);
-        }
-      }
+  const diameter = CAR_RADIUS * 2;
+  function separate(a,b,i,j,first) {
+    if (Math.abs((a.z - a.groundZ) - (b.z - b.groundZ)) > 13) return false;
+    const dx = b.x - a.x, dy = b.y - a.y, square = dx*dx + dy*dy;
+    if (!Number.isFinite(square) || square >= diameter*diameter) return false;
+    const distance = square < 1e-8 ? 0 : Math.sqrt(square);
+    const fallback = finite(a.angle) + (i*2.3999632 + j*1.0471975);
+    const nx = distance ? dx/distance : Math.cos(fallback), ny = distance ? dy/distance : Math.sin(fallback);
+    if (first) {
+      a.contactSide = Math.sign(Math.cos(a.angle)*ny - Math.sin(a.angle)*nx) || 1;
+      b.contactSide = Math.sign(Math.sin(b.angle)*nx - Math.cos(b.angle)*ny) || -1;
+      a.contactTimer = b.contactTimer = 0.22;
     }
-
-    if (!anyOverlap) break;
+    const invA = 1/getCarDef(a.carDefId).physics.mass, invB = 1/getCarDef(b.carDefId).physics.mass;
+    const total = invA + invB, depth = diameter - distance;
+    const approach = (b.vx-a.vx)*nx + (b.vy-a.vy)*ny;
+    const impulse = -1.45 * approach / total;
+    function displace(car, inverse) {
+      car.x += nx * depth * (inverse/total);
+      car.y += ny * depth * (inverse/total);
+      if (approach >= 0) return;
+      car.vx = limit(car.vx + impulse*nx*inverse);
+      car.vy = limit(car.vy + impulse*ny*inverse);
+      car.speed = Math.hypot(car.vx,car.vy);
+    }
+    displace(a,-invA);
+    displace(b,invB);
+    return true;
+  }
+  for (let pass=0; pass<64; pass++) {
+    let moved=false;
+    for (let i=0;i<active.length-1;i++) for (let j=i+1;j<active.length;j++)
+      if (separate(active[i],active[j],i,j,pass===0)) moved=true;
+    if (!moved) break;
   }
 }

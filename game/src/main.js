@@ -9,15 +9,17 @@ import { createSoundEngine } from './audio/soundEngine.js';
 import { loadProfile, saveProfile } from './core/storage.js';
 import { getTrackDef } from './data/tracks.js';
 import { purchaseUpgrade } from './data/upgrades.js';
+import { cameras, compounds, weatherNames, cycle } from './ui/raceOptions.js';
 import { createHud } from './ui/hud.js';
 import { createResultsScreen } from './ui/resultsScreen.js';
 import { createSetupScreen } from './ui/setupScreen.js';
 
-const canvas=document.getElementById('game'), stage=canvas.parentElement;
+const byId=id=>document.getElementById(id);
+const canvas=byId('game'),stage=canvas.parentElement;
 const tactical=canvas.cloneNode(false); tactical.id='tactical'; tactical.hidden=true; canvas.after(tactical);
-const layers=Object.fromEntries(['setup','hud','results'].map(k=>[k,document.getElementById(k+'-screen')]));
-const modes=['3d-chase','3d-heli','2d-topdown'], ghosts={};
-let profile=loadProfile(), screen='setup', engine, cup, gl, chase, topdown, mode=modes[0];
+const layers=Object.fromEntries(['setup','hud','results'].map(k=>[k,byId(k+'-screen')]));
+const ghosts={};
+let active,profile=loadProfile(), screen='setup', engine, cup, gl, chase, topdown, mode='3d-vista';
 let previous=0, accumulated=0, loading=false;
 const sound=createSoundEngine(profile.muted);
 function show(next) {
@@ -25,26 +27,27 @@ function show(next) {
   for(const [k,el] of Object.entries(layers)) el.classList.toggle('hidden',k!==(next==='race'?'hud':next));
 }
 function save(patch){profile=saveProfile({...profile,...patch});}
-function refresh(){hud.update(engine.getHudSnapshot(),profile.muted,mode,input.mouse,engine.trackModel);}
+function refresh(snapshot=engine.getHudSnapshot()){hud.update(snapshot,profile.muted,mode,input.mouse,engine.trackModel);}
 function selectCamera(next) {
   mode=chase?next:'2d-topdown';
   tactical.hidden=mode!=='2d-topdown';canvas.hidden=!tactical.hidden;
   if(!tactical.hidden) topdown??=createRenderer(tactical,engine.trackModel);
-  paint();refresh();
+  active=tactical.hidden?chase:topdown;
+  active.render(engine,mode);refresh();
 }
-function cycleCamera(){selectCamera(modes[(modes.indexOf(mode)+1)%3]);}
+function cycleCamera(){selectCamera(cycle(cameras,mode));}
 function toggleMouse(){input.toggleMouse();refresh();}
 function weather(){
-  const options=['sunny','rain','night'];
-  engine.setWeather(options[(options.indexOf(engine.weather)+1)%3]);save({selectedWeather:engine.weather});refresh();
+  const selection=cycle(weatherNames,engine.weatherMode);
+  engine.setWeather(selection);save({selectedWeather:selection});refresh();
 }
+function pitTires(){engine.setPitCompound(cycle(compounds,engine.getHudSnapshot().pitCompound));refresh();}
 function pause(){engine.setPaused(engine.phase!=='paused');sound.stopContinuous();refresh();}
 function toggleMute(){
   save({muted:sound.setMuted(!profile.muted)});
   if(screen==='setup') setup.render(profile,cup);else refresh();
 }
-const input=createInputController(stage,()=>screen==='race',{KeyC:cycleCamera,KeyM:toggleMouse,KeyV:weather,KeyP:pause,Escape:pause});
-function paint(){if(mode==='2d-topdown')topdown.render(engine);else chase.render(engine,mode);}
+const input=createInputController(stage,()=>screen==='race',{KeyC:cycleCamera,KeyM:toggleMouse,KeyV:weather,KeyT:pitTires,KeyP:pause,Escape:pause});
 function dispose(){chase?.dispose();chase=null;topdown=null;}
 function garage(refit=false) {
   if(!refit) cup=null;
@@ -57,7 +60,6 @@ async function startRace(options={}) {
   if(raceMode==='championship' && (!cup || cup.complete)) cup=createChampionshipCup();
   if(raceMode!=='championship') cup=null;
   const trackId=cup?.trackId??options.trackId??profile.selectedTrackId;
-  const selection=options.weather??profile.selectedWeather;
   loading=true;
   const start=stage.querySelector('[data-action="start-race"]');
   if(start){start.disabled=true;start.textContent='Loading circuit…';}
@@ -67,12 +69,13 @@ async function startRace(options={}) {
   }catch{gl=null;}
   loading=false;
   dispose();input.clear();accumulated=0;previous=0;
-  engine=createRaceEngine({seed:Date.now()&0x7fffffff,...options,mode:raceMode,trackId,weather:selection,
-    carId:options.carId??profile.selectedCarId,totalLaps:3,upgrades:profile.upgrades,
+  engine=createRaceEngine({seed:Date.now()&0x7fffffff,weather:profile.selectedWeather,compound:profile.selectedCompound??'soft',
+    carId:profile.selectedCarId,...options,round:cup?.round??1,mode:raceMode,trackId,totalLaps:3,upgrades:profile.upgrades,
     ghostFrames:ghosts[trackId],personalBestMs:profile.bestLaps[trackId]});
   chase=gl?createChaseRenderer(gl,engine):null;
   show('race');chase?.advance(engine,0);selectCamera(mode);
 }
+function circuitWeather(id){return id && profile.selectedWeather!=='dynamic'?{selectedWeather:getTrackDef(id).defaultWeather}:{};}
 function commitResults(r) {
   if(!r || screen!=='race') return;
   const completedRound=cup?.round;
@@ -81,24 +84,22 @@ function commitResults(r) {
   const bestLaps={...profile.bestLaps};
   if(r.playerBestLapMs>0) bestLaps[r.trackId]=Math.min(bestLaps[r.trackId]??Infinity,r.playerBestLapMs);
   if(r.mode==='time_trial' && r.ghostFrames?.length>1) ghosts[r.trackId]=r.ghostFrames;
-  save({...(cup?.trackId?{selectedWeather:getTrackDef(cup.trackId).defaultWeather}:{}),bestLaps,credits:profile.credits+r.creditsEarned,racesCompleted:profile.racesCompleted+1,totalDriftScore:profile.totalDriftScore+r.driftScore});
+  save({...circuitWeather(cup?.trackId),bestLaps,credits:profile.credits+r.creditsEarned,racesCompleted:profile.racesCompleted+1,totalDriftScore:profile.totalDriftScore+r.driftScore});
   results.render(r,cup?{...cup,completedRound}:null);show('results');
 }
 const setup=createSetupScreen(layers.setup,{
-  onSelectTrack:id=>choose({selectedTrackId:id,selectedWeather:getTrackDef(id).defaultWeather}),
-  onSelectCar:id=>choose({selectedCarId:id}),onSelectMode:selectedMode=>choose({selectedMode,...(selectedMode==='championship'?{selectedWeather:'night'}:{})}),onSelectWeather:selectedWeather=>choose({selectedWeather}),
-  onLeaveCup:()=>garage(),onBuyUpgrade(id){const r=purchaseUpgrade(profile,id);if(r.ok)choose(r.profile);},
-  onToggleMute:toggleMute,onStartRace:()=>startRace(),onRefresh:()=>setup.render(profile,cup)
+  trackId:id=>choose({selectedTrackId:id,...circuitWeather(id)}),carId:selectedCarId=>choose({selectedCarId}),
+  modeId:selectedMode=>choose({selectedMode,...circuitWeather(selectedMode==='championship'?'night_city':null)}),
+  weatherId:selectedWeather=>choose({selectedWeather}),compoundId:selectedCompound=>choose({selectedCompound}),
+  upgradeId(id){const r=purchaseUpgrade(profile,id);if(r.ok)choose(r.profile);},
+  leave:garage,mute:toggleMute,'start-race':startRace
 });
 const hud=createHud(layers.hud,{
-  onCycleWeather:weather,onToggleMute:toggleMute,onTogglePause:pause,onRestart:()=>startRace({trackId:engine.trackModel.id,mode:engine.mode}),
-  onCycleCamera:cycleCamera,onToggleMouse:toggleMouse,onExit(){
-    if(engine.mode==='practice' && engine.playerCar.lapTimes.length)commitResults(engine.finishNow());else garage();
-  }
+  camera:cycleCamera,mouse:toggleMouse,weather,tires:pitTires,mute:toggleMute,pause,resume:pause,
+  restart:()=>startRace({trackId:engine.trackModel.id,mode:engine.mode}),
+  exit(){if(engine.mode==='practice' && engine.playerCar.lapTimes.length)commitResults(engine.finishNow());else garage();}
 });
-const results=createResultsScreen(layers.results,{
-  onPlayAgain:()=>startRace(),onBackToSetup:()=>garage(),onNextRound:()=>startRace(),onRefit:()=>garage(true)
-});
+const results=createResultsScreen(layers.results,{again:startRace,next:startRace,setup:garage,refit:()=>garage(true)});
 canvas.addEventListener('webglcontextlost',event=>{
   event.preventDefault();chase=null;gl=null;if(engine)selectCamera('2d-topdown');
 });
@@ -108,12 +109,12 @@ function frame(ts) {
     accumulated+=dt;
     while(accumulated>=1/60){
       engine.step(1/60,input.read(1/60));
-      if(mode==='2d-topdown')topdown.advance(engine,1/60);else chase.advance(engine,1/60);
+      active.advance(engine,1/60);
       accumulated-=1/60;
     }
-    paint();
+    active.render(engine,mode);
     const snapshot=engine.getHudSnapshot();
-    hud.update(snapshot,profile.muted,mode,input.mouse,engine.trackModel);
+    refresh(snapshot);
     sound.handleEvents(engine.drainAudioEvents());sound.updateContinuous(snapshot);
     if(engine.phase==='finished')commitResults(engine.getResultsSnapshot());
   }

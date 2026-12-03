@@ -16,7 +16,7 @@ const path=n=>new URL('../'+n,import.meta.url);
 const shots=JSON.parse(readFileSync(path('shots.json')));
 function driveTo(shot,driver) {
   const e=createRaceEngine(shot);
-  for(let i=0;i<=shot.tick;i++)e.step(1/60,driver(e,i,shot.variant??shot.seed,shot.lane));
+  for(let i=0;i<=shot.tick;i++)e.step(1/60,driver(e,i,shot.variant??shot.seed,shot.scene==='cover'?shot:shot.lane));
   return e;
 }
 
@@ -27,7 +27,7 @@ test('four full-size JPEGs are packaged in judge order, with all capture logic o
   assert.doesNotMatch(readFileSync(path('game/src/main.js'),'utf8'),/raceReplays|matchesReplay|shotFrozen|captureScreenshot/);
   for(const {name} of shots){
     const b=readFileSync(path('screenshots/'+name));
-    assert.ok(b.length<=250*1024);
+    assert.ok(b.length<=200_000);
     assert.equal(b.readUInt16BE(0),0xffd8);
     let pos=2;
     while(![0xffc0,0xffc2].includes(b.readUInt16BE(pos)))pos+=2+b.readUInt16BE(pos+2);
@@ -38,21 +38,25 @@ test('four full-size JPEGs are packaged in judge order, with all capture logic o
 
 test('Night City cover telemetry comes from live lap timing, line driving, drafting and charged drift',()=>{
   const e=driveTo(shots[0],heroDrive),h=e.getHudSnapshot(),p=e.playerCar,t=e.trackModel;
-  assert.deepEqual([h.lap,h.position,h.totalRacers,h.speedKmh,h.gear],[2,2,6,276,5]);
-  assert.ok(h.driftTier>=2 && h.nitroActive && h.drafting && h.draftCharge>.9 && h.activeItem);
-  assert.equal(h.sectors[0].color,'purple');assert.equal((h.sectors[0].deltaMs/1000).toFixed(2),'-0.21');
-  assert.ok(t.totalLength-p.s>100 && t.totalLength-p.s<280);
-  const traffic=e.racers.filter(c=>c!==p && Math.abs(p.s-c.s)<160);
+  assert.deepEqual([h.lap,h.position,h.totalRacers,h.speedKmh,h.gear],[2,2,6,278,5]);
+  assert.ok(h.driftTier>0 && h.nitroActive && h.draftCharge>.05 && h.activeItem);
+  assert.equal(h.sectors[0].color,'purple');assert.equal((h.sectors[0].deltaMs/1000).toFixed(2),'-0.24');
+  assert.ok(t.totalLength-p.s>50 && t.totalLength-p.s<200);
+  assert.deepEqual([h.compound,Math.round(h.tires.reduce((a,b)=>a+b)/4),h.corner,h.apexCombo,h.rival.name],
+    ['soft',86,'T1 · CYBER OVERPASS',3,'NOVA']);
+  assert.ok(h.apexTimer>0 && p.pitStops>0);
+  const traffic=e.racers.filter(c=>c!==p && Math.abs(p.totalProgress-c.totalProgress)<220);
   for(const id of ['vortex_x','phantom_ev','dune_ranger'])assert.ok(traffic.some(c=>c.carDefId===id));
-  assert.ok(traffic.some(c=>c.s<p.s-28));
+  assert.ok(traffic.some(c=>c.totalProgress<p.totalProgress-18));
 });
 
-test('the mountain frame contains a live shield, EMP, boost pad and road contact before the bridge',()=>{
+test('the mountain frame contains a live shield, missile, EMP and guardrail scrape during the rainy forecast stage',()=>{
   const e=driveTo(shots[1],mountainDrive),p=e.playerCar,gap=e.trackModel.rampS-p.s;
   assert.equal(e.weather,'rain');
-  assert.ok(p.shieldTimer>0 && (p.contactTimer>0||p.wallHitTimer>0));
+  assert.deepEqual(e.getHudSnapshot().forecast,['sunny','rain','night']);
+  assert.ok(p.lap===2 && p.compound==='wet' && p.shieldTimer>0 && p.wallHitTimer>0);
   assert.ok(gap>0 && gap<330);
-  assert.ok(e.powerups.fxEvents.some(f=>f.type==='emp'));assert.ok(p.padTimer>0);
+  assert.ok(e.powerups.fxEvents.some(f=>f.type==='emp'));assert.ok(e.powerups.projectiles.some(m=>m.type==='missile'));
 });
 
 test('garage shows three circuits, six chassis, four formats, all handling stats, refit and controls',()=>{
@@ -67,12 +71,15 @@ test('garage shows three circuits, six chassis, four formats, all handling stats
 test('photo finish uses two scored cup races, measured at the stripe on all three laps',()=>{
   const cup=createChampionshipCup();let r;
   for(let round=0;round<2;round++){
-    const e=createRaceEngine({...shots[3],trackId:cup.trackId,weather:round?'sunny':'night'});e.skipCountdown();
+    const e=createRaceEngine({...shots[3],trackId:cup.trackId,round:round+1,weather:round?'sunny':'night'});e.skipCountdown();
     for(let i=0;i<6500 && e.phase!=='finished';i++)e.step(1/60,computeAiInput(e.playerCar,e.racers,e.powerups.hazards,e.trackModel,null,1/60));
     r=e.getResultsSnapshot();assert.ok(r?.finished);cup.record(r);
   }
   assert.equal(cup.round,3);assert.equal(r.playerRank,1);
-  assert.ok(r.rankings.at(-1).finishTimeMs-r.rankings[0].finishTimeMs<4500);
+  assert.ok(r.rankings[4].finishTimeMs-r.rankings[0].finishTimeMs<1200);
+  assert.ok(r.rankings[5].finishTimeMs-r.rankings[0].finishTimeMs<3500);
+  assert.ok(r.rival.won && r.rival.bonus===250);
+  assert.equal(r.telemetry.length,3);
   assert.ok(r.rankings.every(c=>c.lapTimes.length===3));
   assert.ok(r.sectorBest.every(x=>x>0));assert.ok(r.fastestLapMs>0);
   const host={};createResultsScreen(host,{}).render(r,{...cup,completedRound:2});

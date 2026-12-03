@@ -6,26 +6,26 @@ export const DEFAULT_PROFILE = Object.freeze({
   ...createDefaultProfile(), upgrades: DEFAULT_UPGRADES, bestLaps: Object.freeze({}),
 });
 
+const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const choices = {
+  selectedTrackId: Object.keys(TRACKS_BY_ID), selectedCarId: Object.keys(CAR_BY_ID),
+  selectedMode: ['race','time_trial','practice','championship'], selectedWeather: ['night','rain','sunny','dynamic'],
+};
 export function sanitizeProfile(raw) {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const { credits, upgrades, bestLaps, totalDriftScore, racesCompleted, selectedTrackId, selectedCarId,
-    selectedMode, selectedWeather, muted } = src;
-  const laps = Object.entries(bestLaps && typeof bestLaps === 'object' && !Array.isArray(bestLaps) ? bestLaps : {})
-    .filter(([id, ms]) => id && !(id in Object.prototype) && Number.isFinite(ms) && ms > 0);
-  const defaults = DEFAULT_PROFILE;
-  const nonnegative = (n, fallback) => Number.isFinite(n) ? Math.max(0, n) : fallback;
-  return {
-    credits: Math.floor(nonnegative(credits, defaults.credits)),
-    upgrades: readUpgradeLevels(upgrades),
-    bestLaps: Object.fromEntries(laps),
-    totalDriftScore: nonnegative(totalDriftScore, 0),
-    racesCompleted: Math.floor(nonnegative(racesCompleted, 0)),
-    selectedTrackId: typeof selectedTrackId === 'string' && Object.hasOwn(TRACKS_BY_ID, selectedTrackId) ? selectedTrackId : defaults.selectedTrackId,
-    selectedCarId: typeof selectedCarId === 'string' && Object.hasOwn(CAR_BY_ID, selectedCarId) ? selectedCarId : defaults.selectedCarId,
-    selectedMode: ['race','time_trial','practice','championship'].includes(selectedMode) ? selectedMode : defaults.selectedMode,
-    selectedWeather: ['night','rain','sunny'].includes(selectedWeather) ? selectedWeather : defaults.selectedWeather,
-    muted: muted === true,
+  const input = record(raw), {credits, upgrades, bestLaps, totalDriftScore, racesCompleted, muted, selectedCompound} = input;
+  const nonnegative = (n, fallback=0) => Number.isFinite(n) ? Math.max(0,n) : fallback;
+  const result = {
+    credits: Math.floor(nonnegative(credits, DEFAULT_PROFILE.credits)), upgrades: readUpgradeLevels(upgrades),
+    bestLaps: Object.fromEntries(Object.entries(record(bestLaps)).filter(([id,ms]) => id && !(id in Object.prototype) && Number.isFinite(ms) && ms>0)),
+    totalDriftScore: nonnegative(totalDriftScore), racesCompleted: Math.floor(nonnegative(racesCompleted)),
+    muted: muted===true,
   };
+  for(const [key,allowed] of Object.entries(choices)) {
+    const value=input[key];
+    result[key]=allowed.includes(value)?value:DEFAULT_PROFILE[key];
+  }
+  if(['soft','hard','wet'].includes(selectedCompound)) result.selectedCompound=selectedCompound;
+  return result;
 }
 
 export function createStorage(namespace = 'brg_v2_', backingStorage = undefined) {
@@ -52,25 +52,21 @@ export function createStorage(namespace = 'brg_v2_', backingStorage = undefined)
     if (cache.has(key)) return JSON.parse(cache.get(key));
     return fallback && typeof fallback === 'object' ? JSON.parse(JSON.stringify(fallback)) : fallback;
   }
+  function sync(key, method, value) {
+    try {backing()?.[method](namespace+key,value);overrides.delete(key);}
+    catch {overrides.add(key);}
+  }
   function setJson(key, value) {
     let text;
-    try { text = JSON.stringify(value); } catch { return false; }
-    if (text === undefined) return false;
-    cache.set(key, text);
-    restored.add(key);
-    try {
-      backing()?.setItem(namespace + key, text);
-      overrides.delete(key);
-    } catch { overrides.add(key); }
+    try {text=JSON.stringify(value);} catch {return false;}
+    if(text===undefined)return false;
+    cache.set(key,text);restored.add(key);
+    sync(key,'setItem',text);
     return true;
   }
   function remove(key) {
-    cache.delete(key);
-    restored.delete(key);
-    try {
-      backing()?.removeItem(namespace + key);
-      overrides.delete(key);
-    } catch { overrides.add(key); }
+    cache.delete(key);restored.delete(key);
+    sync(key,'removeItem');
   }
   function clear() {
     const keys = new Set([...cache.keys(), ...overrides, 'profile']);

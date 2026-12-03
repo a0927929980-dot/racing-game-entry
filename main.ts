@@ -29,18 +29,23 @@ const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 stageEntryAssets(here, out);
 
 const caps: DossierCaps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
+  text_max_bytes: 158000,
+  screenshots: { max: 4, max_bytes: 200000 },
   game_max_files: 993,
-  game_max_bytes: 50331648,
+  game_max_bytes: 36000000,
   game_path_max_bytes: 1000,
 };
 
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
+  const dossier = Buffer.from(buildDossier(out, caps));
+  const { text, images } = JSON.parse(dossier.toString('utf8'));
+  if (dossier.length > 1_350_000 || text.includes('left out') || text.includes('lines not shown')) {
+    throw new Error('Final dossier exceeds its byte budget or omits authored source');
+  }
+  if (images.length !== 4 || images.reduce((n, image) => n + image.base64.length, 0) > 1_050_000) {
+    throw new Error('Four screenshots must fit the combined 1,050,000-byte base64 budget');
+  }
+  writeFileSync(join(out, 'dossier.json'), dossier);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   console.error(refusalReport(out, 'game', caps, err));

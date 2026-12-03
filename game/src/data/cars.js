@@ -1,9 +1,6 @@
+import { indexById, record } from '../core/records.js';
 export const DISPLAY_SPEED_SCALE = 0.42;
 export const DEFAULT_CAR_ID = 'apex_gt';
-
-function record(keys, values) {
-  return Object.freeze(Object.fromEntries(keys.split(' ').map((key, i) => [key, values[i]])));
-}
 
 function chassis(id, nameCn, tagline, perk, stats, colors, body, dimensions, tune) {
   const [silhouette, spoiler, stripes, exhaustCount] = body;
@@ -52,8 +49,7 @@ export const CARS = Object.freeze([
     [520, 360, 530, 2.95, 0.83, 0.98, 1, 0.1, 1.35, 1.2]),
 ]);
 
-export const CAR_BY_ID = Object.freeze(Object.assign(Object.create(null),
-  Object.fromEntries(CARS.map(car => [car.id, car]))));
+export const CAR_BY_ID = indexById(CARS);
 
 export function getCarDef(id) {
   return (typeof id === 'string' && CAR_BY_ID[id]) || CAR_BY_ID[DEFAULT_CAR_ID];

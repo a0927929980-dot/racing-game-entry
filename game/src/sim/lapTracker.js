@@ -2,9 +2,8 @@ import { clamp, lerp, lerpAngle } from '../core/math.js';
 
 const timing = new WeakMap();
 
-function wrap(s, length) {
-  return ((s % length) + length) % length;
-}
+const wrap = (s,length) => (s%length + length)%length;
+const positioned = p => Number.isFinite(p?.x) && Number.isFinite(p.y);
 
 export function getSectorIndex(s, length) {
   return Number.isFinite(s) && length > 0 ? Math.floor(4 * wrap(s, length) / length) : 0;
@@ -67,9 +66,7 @@ export function stepLapTracking(racers, track, elapsedMs, totalLaps = 3, recorde
     }
     const validS = prev.behind ? s - prev.behind * length : Math.min(s, (car.maxSector + 1) * length / 4 - 0.001);
     car.totalProgress = car.finished ? laps * length : (car.lap - 1) * length + validS;
-    prev.s = s;
-    prev.t = t;
-    prev.lap = car.lap;
+    Object.assign(prev,{s,t,lap:car.lap});
   }
   if (recorder && ghost && !wasFinished) recorder.record(ghost, now);
   return rankRacers(racers);
@@ -82,37 +79,33 @@ function ghostFrame(car, t) {
 
 export function sampleGhostAtTime(frames, t, length = null) {
   if (!Array.isArray(frames) || !frames.length || !Number.isFinite(t)) return null;
-  const first = frames[0];
-  const last = frames.at(-1);
-  if (!Number.isFinite(first?.x) || !Number.isFinite(first?.y) || !Number.isFinite(last?.t)) return null;
+  const first=frames[0], last=frames.at(-1);
+  if (!positioned(first) || !Number.isFinite(last?.t)) return null;
   if (frames.length === 1 || t <= first.t || t >= last.t) {
     return { ...ghostFrame(t <= first.t ? first : last, t), finished: t >= last.t };
   }
-  let low = 0;
-  let high = frames.length - 1;
+  let low=0, high=frames.length-1;
   while (high - low > 1) {
     const mid = (low + high) >> 1;
     if (frames[mid].t <= t) low = mid;
     else high = mid;
   }
-  const a = frames[low];
-  const b = frames[high];
-  if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) return null;
+  const a=frames[low], b=frames[high];
+  if (!positioned(a) || !positioned(b)) return null;
   const u = clamp((t - a.t) / (b.t - a.t || 1), 0, 1);
   let deltaS = (b.s || 0) - (a.s || 0);
   if (length > 0) deltaS = wrap(deltaS + length / 2, length) - length / 2;
   const s = (a.s || 0) + deltaS * u;
-  return {
-    t, x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), angle: lerpAngle(a.angle || 0, b.angle || 0, u),
-    d: lerp(a.d || 0, b.d || 0, u), air: lerp(a.air || 0, b.air || 0, u),
-    s: length > 0 ? wrap(s, length) : s, lap: a.lap || 1, speed: lerp(a.speed || 0, b.speed || 0, u), finished: false,
-  };
+  const sample = key => lerp(a[key] || 0,b[key] || 0,u);
+  return { t,x:sample('x'),y:sample('y'),angle:lerpAngle(a.angle || 0,b.angle || 0,u),
+    d:sample('d'),air:sample('air'),speed:sample('speed'),lap:a.lap || 1,s:length>0 ? wrap(s,length) : s,finished:false };
+
 }
 
 export function createGhostRecorder({ sampleIntervalMs = 50, maxFrames = 36000 } = {}) {
   const frames = [];
   function record(car, t) {
-    if (!Number.isFinite(t) || t < 0 || !Number.isFinite(car?.x) || !Number.isFinite(car.y)) return false;
+    if (!Number.isFinite(t) || t < 0 || !positioned(car)) return false;
     const last = frames.at(-1);
     if (last && (t < last.t || (!car.finished && (frames.length >= maxFrames || t - last.t < sampleIntervalMs)))) return false;
     const next = ghostFrame(car, t);

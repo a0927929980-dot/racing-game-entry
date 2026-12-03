@@ -1,30 +1,39 @@
 * {box-sizing:border-box;margin:0;padding:0}
 :root {--sport:Inter,'Helvetica Neue',Arial,sans-serif;--mono:ui-monospace,Menlo,monospace;--lime:#d7ff75;--line:#4a606b;--label:700 10px/1.3 var(--mono)}
 html,body {width:100%;height:100%;overflow:hidden;background:#060b11;color:#f5f8f2;font-family:var(--sport);user-select:none}
-body,.gear {display:flex;align-items:center;justify-content:center}.stage {width:1280px;height:720px;position:relative;flex:none;transform:scale(var(--stage-scale,1));overflow:hidden}
-.overlay-layer,#game,#tactical {position:absolute;inset:0;width:100%;height:100%}.hidden,[hidden] {display:none!important}
-button {background:#213039;border:1px solid var(--line);color:inherit;font:inherit;cursor:pointer}button:disabled {cursor:default}button:enabled:hover {border-color:#edf4e9}button:focus-visible {outline:2px solid white}
-#hud-screen {pointer-events:none}#hud-screen,#results-screen {font-variant-numeric:tabular-nums}
-.glass,.race-buttons button,.map-stack canvas {background:#11202af2;border:1px solid #82969d7a}.timing,.start-panel,.map-stack,.telemetry,.mirror,.race-buttons,.photo-label {position:absolute}
-#hud-screen small,.timing header,.clock-row,.sectors,.meter-label,.state-line,.race-buttons button,#results-screen small,.plate-top,th,.cup-board h3,.race-awards {font:var(--label);letter-spacing:.04em;text-transform:uppercase}
-.race-status,.clock-row,.meter-label,.plate-top,.cup-board h3,.race-awards {display:flex;justify-content:space-between;align-items:center}
+body,.gear {display:flex;align-items:center;justify-content:center}.stage {width:1280px;height:720px;position:relative;flex:none;overflow:hidden;transform:scale(var(--stage-scale,1))}
+.overlay-layer,#game,#tactical,.pause-overlay {position:absolute;inset:0;width:100%;height:100%}
+.hidden,[hidden],small:empty,.state-line:empty,.corner em:empty {display:none!important}
+button {background:#213039;border:1px solid var(--line);color:inherit;font:inherit;cursor:pointer}button:disabled {cursor:default}button:enabled:hover,button:focus-visible {outline:1px solid white}
+#hud-screen,#results-screen {font:var(--label);font-variant-numeric:tabular-nums;text-transform:uppercase}
+#hud-screen {pointer-events:none}#hud-screen>*,#results-screen>* {position:absolute}#hud-screen small,#results-screen small,kbd {font:inherit}
+.glass,.race-buttons button,.map-stack canvas {background:#11202af2;border:1px solid #82969d7a}
+.race-status,.clock-row,.meter-label,.plate-top,.cup-board h3,.race-awards,.duel,.strategy h3,.strategy div {display:flex;justify-content:space-between;align-items:center}
 .race-status strong,.gear b,.speedo b,.photo-label strong,.classification h2 {font:italic 900 34px/1 var(--sport);letter-spacing:-.055em}
-.timing {left:18px;top:15px;padding:10px 13px;width:213px;border-top:3px solid var(--lime)}.race-status {margin:4px 0}.race-status b {font:bold 13px var(--sport);background:var(--lime);color:#213021;padding:3px 5px}.clock-row span {color:#bfccce}
-small:empty,.state-line:empty {display:none}.sectors {display:flex;gap:3px;margin-top:6px}.sectors b {flex:1;white-space:nowrap;text-align:center;background:#34434b;padding:3px}.sectors span {display:block}.sectors .purple {background:#8e3abc}.sectors .green {background:#63d495;color:#163025}.sectors .amber {color:#30210c;background:#dfa953}
-.mirror {left:508px;top:14px;width:264px;height:68px;border:2px solid #a4b6b9;box-shadow:0 0 0 2px #18232b}.mirror small {position:absolute;left:50%;bottom:-14px;transform:translateX(-50%);background:#15202b;padding:0 6px}
-.race-buttons {right:18px;top:15px;display:flex;gap:3px;pointer-events:auto}.race-buttons button {font-size:9px;padding:6px}
-.map-stack,.photo-label {left:18px;bottom:16px}.map-stack {width:185px}.map-stack canvas {display:block;width:140px;margin-bottom:5px}.loadout {min-height:51px;padding:6px 8px;display:flex;gap:9px;align-items:center}.loadout i {font:bold 28px Arial;text-align:center;width:26px}.loadout b,.loadout small,.speedo b {display:block}kbd,.plate-top span {font:inherit;color:var(--lime)}
-.telemetry {bottom:16px;right:18px;width:202px}.cluster {display:grid;grid-template-columns:66px 1fr;align-items:center;gap:2px 8px;padding:8px 12px;border-bottom:3px solid var(--lime)}
-.gear {height:64px;position:relative;flex-direction:column}.rpm-arc {position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 225deg,var(--lime) 0 var(--rev),#687980 var(--rev) 270deg,transparent 0);mask:radial-gradient(transparent 58%,black 60%)}
-.speedo {text-align:right}.speedo b {font-size:53px}.nitro,.meter-label {grid-column:span 2}.nitro {height:4px;background:var(--line);margin-top:3px}.nitro i {display:block;height:100%;background:#4ff4f0}
+.timing,.start-panel,.race-buttons {top:15px}.timing,.map-stack,.photo-label {left:18px}.telemetry,.race-buttons,.corner,.classification {right:18px}
+.timing {padding:10px 13px;width:213px;border-top:3px solid var(--lime)}.race-status {margin:4px 0}.race-status b,.classification button:first-child {background:var(--lime);color:#172718}.race-status b {font:bold 13px var(--sport);padding:3px 5px}
+.sectors,.race-buttons,.classification footer {display:flex;gap:3px}.sectors {margin-top:6px}.sectors b {flex:1;text-align:center;background:#34434b;padding:3px}
+.sectors span,.timing>small,.corner b,.corner em,.loadout b,.loadout small,.speedo b,.strategy div small,.photo-label strong,.race-awards b {display:block}
+.sectors .purple {background:#8e3abc}.sectors .green {background:#63d495;color:#163025}.sectors .amber {background:#dfa953;color:#30210c}
+.timing>small {margin-top:5px;color:#aadbff}.mirror {left:508px;top:14px;width:264px;height:68px;border:2px solid #a4b6b9;box-shadow:0 0 0 2px #18232b}.mirror small {position:absolute;left:50%;bottom:-14px;transform:translateX(-50%);background:#15202b;padding:0 6px}
+.race-buttons button,.rubber,.pause-overlay {pointer-events:auto}.race-buttons button {font-size:9px;padding:6px;text-transform:uppercase}
+.corner,.speedo {text-align:right}.corner {top:50px;padding:7px 10px;border-right:3px solid var(--lime)}.corner b {font:italic 830 18px var(--sport)}.corner em,kbd,.plate-top span,.cup-board strong,.classification h2 {color:var(--lime)}
+.map-stack,.telemetry,.photo-label {bottom:16px}.map-stack {width:243px;display:grid;grid-template-columns:1fr 1fr;gap:4px}.map-stack canvas {width:100%;height:100%;object-fit:contain}
+.loadout {min-height:49px;padding:6px 9px;display:flex;gap:9px;align-items:center}.loadout i {font:bold 28px Arial}.loadout b {font:750 15px var(--sport);text-transform:none}
+.soft,[data-compound-id=soft] {--rubber:#ff626b}.hard,[data-compound-id=hard] {--rubber:#e4e9ed}.wet,[data-compound-id=wet] {--rubber:#62b7ff}
+.rubber {padding:5px 7px;text-align:left;text-transform:uppercase;border-top:2px solid var(--rubber)}.rubber>b,.tire-badge {color:var(--rubber)}.rubber>b {font-size:13px}.rubber>small:first-of-type {float:right}
+.rubber div,.cup-board ol {display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:4px 0}.rubber span,.strategy div span {border-left:3px solid var(--rubber);padding-left:3px}
+.telemetry {width:202px}.cluster {display:grid;grid-template-columns:66px 1fr;align-items:center;gap:2px 8px;padding:8px 12px;border-bottom:3px solid var(--lime)}
+.gear {height:64px;position:relative;flex-direction:column}.rpm-arc {position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 225deg,var(--lime) var(--rev),#687980 0 270deg,transparent 0);mask:radial-gradient(transparent 58%,black 60%)}
+.speedo b {font-size:53px}.nitro,.meter-label,.loadout {grid-column:span 2}.nitro {height:4px;background:var(--line);margin-top:3px}.nitro i {display:block;height:100%;background:#4ff4f0}
 .state-line {width:fit-content;margin:0 0 3px auto;color:#ffce83;background:#322019ef;border-right:3px solid;padding:4px 7px}.state-line:first-child {color:#89f7ff;background:#102935ed}
-.start-panel {top:16px;left:242px;padding:9px 12px}.start-lights {display:flex;gap:5px;margin-bottom:5px}.start-lights i {width:20px;height:20px;border-radius:50%;background:#2c343a;border:2px solid var(--line)}.start-lights .lit {background:#ff4949}.green .lit {background:#84f372}
+.start-panel {left:242px;padding:9px 12px}.start-lights {display:flex;gap:5px;margin-bottom:5px}.start-lights i {width:20px;height:20px;border-radius:50%;background:#2c343a;border:2px solid var(--line)}.start-lights .lit {background:#ff4949}.green .lit {background:#84f372}
 .rev-strip {height:5px;margin:5px 0;position:relative;background:linear-gradient(90deg,#667782 63%,#91ec76 63% 87%,#d65e48 87%)}.rev-strip i {position:absolute;width:3px;height:9px;top:-2px;background:white}
-.pause-overlay {position:absolute;inset:0;display:grid;place-items:center;background:#101c2a99;pointer-events:auto}.pause-card {display:grid;gap:9px;padding:26px}.pause-card p {font-size:13px;line-height:1.5}
-.pause-card button,.classification button {padding:8px 12px;font-size:13px;font-weight:750}.photo-label {padding:9px 14px;border-left:3px solid var(--lime)}.photo-label strong {display:block;font-size:27px}
-.classification {position:absolute;right:18px;top:50%;transform:translateY(-50%);width:396px;padding:14px 17px;border-top:4px solid var(--lime)}
-.classification header {margin:12px 0}.classification h2 {font-size:49px;color:var(--lime)}.classification table {width:100%;border-collapse:collapse;text-align:left}
-th,td {padding:4px}th {color:#b7c7cc;font-size:9px}td {border-top:1px solid #51636c84;font:700 12px var(--mono)}td:nth-child(2) {font:750 14px var(--sport)}td i {display:inline-block;width:4px;height:10px;margin-right:6px}#results-screen td small {display:block;margin-left:10px;color:#c2d0d2;font-size:8px}
-.your-time {background:#41583c}.race-awards {border-block:1px solid var(--line);padding:9px 0;font-size:9px}.race-awards b {display:block;font:800 18px var(--sport)}
-.cup-board {margin:8px 0}.cup-board ol {display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-top:4px}.cup-board li {display:flex;align-items:center;gap:5px;padding:3px 5px;font:700 10px var(--sport)}.cup-board i {margin-left:auto;font:9px var(--mono)}.cup-board strong {color:var(--lime)}
-.classification footer {margin-top:9px;display:flex;gap:6px}.classification button:first-child {background:var(--lime);color:#203024}.classification .trophy {font-size:42px;color:#ffdb83}.trophy::before {content:'🏆';font:32px var(--sport);margin-right:8px}
+.pause-overlay {display:grid;place-items:center;background:#101c2a99}.pause-card {display:grid;gap:9px;padding:26px;text-transform:none;font:14px/1.5 var(--sport)}
+.pause-card button,.classification button {padding:8px 12px;font:750 13px var(--sport)}.photo-label {padding:9px 14px;border-left:3px solid var(--lime)}.photo-label strong {font-size:27px}
+.classification {top:50%;transform:translateY(-50%);width:396px;padding:14px 17px;border-top:4px solid var(--lime)}
+.classification header {margin:9px 0}.classification h2 {font-size:49px}.classification table {width:100%;border-collapse:collapse;text-align:left}
+th,td {padding:4px}th,.rubber span {font-size:9px}td {border-top:1px solid #51636c84;font-size:12px}td b {font:750 14px var(--sport)}td i {display:inline-block;width:4px;height:10px;margin-right:6px}#results-screen td small {display:block;color:#c2d0d2;font-size:8px}
+.your-time {background:#41583c}.race-awards {border-block:1px solid var(--line);padding:7px 0}.race-awards b {font:800 18px var(--sport)}.duel {background:#203b46;color:#c6f4ff;padding:5px 7px}
+.strategy {padding:7px 0;border-bottom:1px solid var(--line)}.strategy small,.classification .trophy {color:#ffdb83}.strategy svg {width:100%;height:18px}.strategy polyline {fill:none;stroke:#a1dbed;stroke-width:2}.strategy span {flex:1}#results-screen .strategy span small {font-size:8px;color:#c2d0d2}
+.cup-board {margin:8px 0}.cup-board li {display:flex;align-items:center;gap:5px;padding:3px 5px}.cup-board i {margin-left:auto}.classification footer {gap:6px;margin-top:8px}

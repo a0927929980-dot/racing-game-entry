@@ -511,12 +511,15 @@ test('Suite 4 — AI Personalities, Avoidance, Overtake, Off-Track Recovery & 8-
   // 4.1 5 distinct personalities & aggressive vs rookie nitro divergence
   assert.equal(AI_PERSONALITIES.length, 5);
   assert.equal(Object.keys(AI_PERSONALITY_BY_ID).length, 5);
-  const ptStraight = track.sampleAtS(100, 0);
-  const aggCar = createCarState({ id: 'ai_agg', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100 });
+  // Pick the straightest 320-unit approach for the avoidance and deployment fixtures.
+  const bendAhead = p => Math.max(...[0,75,155,245,320].map(a=>Math.abs(track.sampleAtS(p.s+a).curvature)));
+  const straight = track.points.reduce((a,b)=>bendAhead(a)<bendAhead(b)?a:b).s;
+  const ptStraight = track.sampleAtS(straight, 0);
+  const aggCar = createCarState({ id: 'ai_agg', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight });
   aggCar.aiProfile = 'aggressive';
   aggCar.nitro = 28;
   aggCar.speed = 320;
-  const rookCar = createCarState({ id: 'ai_rook', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100 });
+  const rookCar = createCarState({ id: 'ai_rook', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight });
   rookCar.aiProfile = 'rookie';
   rookCar.nitro = 28;
   rookCar.speed = 320;
@@ -527,10 +530,10 @@ test('Suite 4 — AI Personalities, Avoidance, Overtake, Off-Track Recovery & 8-
   assert.equal(rookIn.nitro, false);
 
   // 4.2 Hazard avoidance & phantom bypass
-  const selfHaz = createCarState({ id: 'self_h', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100, d: 0 });
+  const selfHaz = createCarState({ id: 'self_h', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight, d: 0 });
   selfHaz.speed = 300;
-  const hazPt = track.sampleAtS(155, 0);
-  const hazards = [{ type: 'banana', x: hazPt.x, y: hazPt.y, s: 155, d: 0, radius: 22 }];
+  const hazPt = track.sampleAtS(straight+55, 0);
+  const hazards = [{ type: 'banana', x: hazPt.x, y: hazPt.y, s: straight+55, d: 0, radius: 22 }];
   const dodgeIn = computeAiInput(selfHaz, [selfHaz], hazards, track, null, 1 / 60);
   assert.ok(Math.abs(dodgeIn.steer) > 0.05, `Expected non-zero dodge steer, got ${dodgeIn.steer}`);
 
@@ -553,22 +556,22 @@ test('Suite 4 — AI Personalities, Avoidance, Overtake, Off-Track Recovery & 8-
   assert.ok(Math.abs(rainIn.steer) > Math.abs(dryIn.steer) + 0.05, `AI should dodge rainOnly puddle in rain (${rainIn.steer}) vs dry (${dryIn.steer})`);
 
   // 4.3 Overtaking bias
-  const overtakeSelf = createCarState({ id: 'ot_self', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100, d: 0 });
+  const overtakeSelf = createCarState({ id: 'ot_self', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight, d: 0 });
   overtakeSelf.speed = 400;
-  const slowPt = track.sampleAtS(175, 0);
-  const slowAhead = createCarState({ id: 'ot_slow', x: slowPt.x, y: slowPt.y, angle: slowPt.angle, s: 175, d: 0 });
+  const slowPt = track.sampleAtS(straight+75, 0);
+  const slowAhead = createCarState({ id: 'ot_slow', x: slowPt.x, y: slowPt.y, angle: slowPt.angle, s: straight+75, d: 0 });
   slowAhead.speed = 200;
   const otIn = computeAiInput(overtakeSelf, [overtakeSelf, slowAhead], null, track, null, 1 / 60);
   assert.ok(Math.abs(otIn.steer) > 0.05, `Expected overtake steer offset, got ${otIn.steer}`);
 
   // 4.4 Off-track recovery
-  const offPt = track.sampleAtS(100, track.width * 0.5 + 45);
+  const offPt = track.sampleAtS(straight, track.width * 0.5 + 45);
   const offCar = createCarState({
     id: 'off_rec',
     x: offPt.x,
     y: offPt.y,
     angle: offPt.angle,
-    s: 100,
+    s: straight,
     d: track.width * 0.5 + 45,
   });
   offCar.speed = 220;
@@ -579,15 +582,15 @@ test('Suite 4 — AI Personalities, Avoidance, Overtake, Off-Track Recovery & 8-
   assert.ok(offIn.steer < -0.1, `Expected steering inward (negative steer for +d), got ${offIn.steer}`);
 
   // 4.5 All 8 item tactical triggers + negative checks
-  const aheadPt = track.sampleAtS(260, 0);
-  const aheadRival = createCarState({ id: 'ahead_r', x: aheadPt.x, y: aheadPt.y, angle: aheadPt.angle, s: 260, d: 0 });
-  const behindPt = track.sampleAtS(40, 0);
-  const behindRival = createCarState({ id: 'behind_r', x: behindPt.x, y: behindPt.y, angle: behindPt.angle, s: 40, d: 0 });
-  const nearPt = track.sampleAtS(140, 20);
-  const nearRival = createCarState({ id: 'near_r', x: nearPt.x, y: nearPt.y, angle: nearPt.angle, s: 140, d: 20 });
+  const aheadPt = track.sampleAtS(straight+160, 0);
+  const aheadRival = createCarState({ id: 'ahead_r', x: aheadPt.x, y: aheadPt.y, angle: aheadPt.angle, s: straight+160, d: 0 });
+  const behindPt = track.sampleAtS(straight-60, 0);
+  const behindRival = createCarState({ id: 'behind_r', x: behindPt.x, y: behindPt.y, angle: behindPt.angle, s: straight-60, d: 0 });
+  const nearPt = track.sampleAtS(straight+40, 20);
+  const nearRival = createCarState({ id: 'near_r', x: nearPt.x, y: nearPt.y, angle: nearPt.angle, s: straight+40, d: 20 });
 
   for (const itemId of ITEM_IDS) {
-    const actor = createCarState({ id: `item_${itemId}`, x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100, d: 0 });
+    const actor = createCarState({ id: `item_${itemId}`, x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight, d: 0 });
     actor.speed = 320;
     actor.activeItem = itemId;
     const rivals =
@@ -600,12 +603,12 @@ test('Suite 4 — AI Personalities, Avoidance, Overtake, Off-Track Recovery & 8-
     assert.equal(res.useItem, true, `Expected useItem=true for ${itemId}`);
   }
 
-  const soloEmp = createCarState({ id: 'solo_emp', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100 });
+  const soloEmp = createCarState({ id: 'solo_emp', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight });
   soloEmp.activeItem = 'emp';
   soloEmp.speed = 300;
   assert.equal(computeAiInput(soloEmp, [soloEmp], null, track, null, 1 / 60).useItem, false);
 
-  const soloBanana = createCarState({ id: 'solo_ban', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: 100 });
+  const soloBanana = createCarState({ id: 'solo_ban', x: ptStraight.x, y: ptStraight.y, angle: ptStraight.angle, s: straight });
   soloBanana.activeItem = 'banana';
   soloBanana.speed = 300;
   assert.equal(computeAiInput(soloBanana, [soloBanana], null, track, null, 1 / 60).useItem, false);

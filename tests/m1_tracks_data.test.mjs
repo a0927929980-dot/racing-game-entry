@@ -1071,7 +1071,7 @@ test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts D
     `, ...js], { cwd: GAME_ROOT, encoding: 'utf8' }));
   assert.ok(libraries.some(f => f.path === 'vendor/three.module.min.js'));
   const bytes = sources.reduce((sum, f) => sum + f.bytes, 0);
-  assert.ok(bytes <= 148_000, `Authored game source is ${bytes} bytes (max 148,000)`);
+  assert.ok(bytes <= 158_000, `Authored game source is ${bytes} bytes (source exceeds the 158,000-byte dossier text budget)`);
   for (const file of files) {
     if (file.cls === 'asset' || !/\.(?:m?js|html|css)$/.test(file.path)) continue;
     const source = readFileSync(join(GAME_ROOT, file.path), 'utf8');
@@ -1113,12 +1113,12 @@ test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts D
     const buf1 = readFileSync(join(out1, 'dossier.json'));
     const buf2 = readFileSync(join(out2, 'dossier.json'));
     assert.equal(Buffer.compare(buf1, buf2), 0, 'two runs of main.ts must be byte-identical');
-    assert.ok(buf1.byteLength <= 1_572_864, `dossier.json (${buf1.byteLength}) exceeds 1.5 MiB`);
+    assert.ok(buf1.byteLength <= 1_350_000, `dossier.json (${buf1.byteLength}) exceeds 1,350,000 bytes`);
 
     const parsed = JSON.parse(buf1.toString('utf8'));
     assert.equal(parsed.schema, 'makefun/dossier/v1');
-    assert.doesNotMatch(parsed.text, /source left out|lines not shown/);
-    assert.ok(Buffer.byteLength(parsed.text) <= 152_000);
+    assert.doesNotMatch(parsed.text, /left out|lines not shown/);
+    assert.ok(Buffer.byteLength(parsed.text) <= 158_000);
     assert.ok(parsed.text.includes(`Source files: ${sources.length} (${bytes} bytes)`));
     assert.ok(parsed.text.includes(`Vendored files: ${libraries.length} (${libraries.reduce((n, f) => n + f.bytes, 0)} bytes)`));
     for (const file of libraries) assert.ok(parsed.text.includes(`game/${file.path} (${file.bytes} bytes)`), file.path);

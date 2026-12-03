@@ -25,13 +25,18 @@ export function createTrackWorld(scene,track) {
   }
   const lit=mat(T.MeshLambertMaterial), neon=mat(T.MeshBasicMaterial);
   const roadMap=tex(512,512,(g,w,h)=>{
-    const data=g.createImageData(w,h), base=desert?[105,83,76]:city?[60,67,84]:[65,80,85];
+    const data=g.createImageData(w,h), base=desert?[112,88,79]:city?[55,65,83]:[54,69,77];
     for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
       const i=(y*w+x)*4, line=(x%89<20?-2:0)+(x%151<33?2:0), v=(random()-.5)*19+line;
       for(let k=0;k<3;k++) data.data[i+k]=base[k]+v;
       data.data[i+3]=255;
     }
     g.putImageData(data,0,0);
+    for(let i=0;i<530;i++){
+      const x=random()*w,y=random()*h;
+      g.strokeStyle=i%5?'rgba(7,12,18,.15)':'rgba(191,213,223,.18)';
+      g.beginPath();g.moveTo(x,y);g.lineTo(x+.25,y+2+random()*14);g.stroke();
+    }
     for(let i=0;i<360;i++){
       const x=random()*w,y=random()*h;
       g.fillStyle=desert?'rgba(38,23,20,.10)':i%3?'rgba(156,181,202,.08)':'rgba(172,134,190,.09)';
@@ -56,8 +61,9 @@ export function createTrackWorld(scene,track) {
     const s=L*i/n,t=L*(i+1)/n;
     top(road,'#ffffff',s,t,-half,half,0,0,[0,s/140,1,s/140,1,t/140,0,t/140]);
     for(const side of [-1,1]) {
-      const d=side*outer;
-      top(lit,(i%4<2)?'#f2e7d8':city?'#e44769':desert?'#c95630':'#c85844',s,t,half*side,d,.28);
+      const pit=side===1 && (s>track.pitLane.start-18 || s<track.pitLane.end+16);
+      const d=side*outer+(pit?44:0);
+      if(!pit)top(lit,(i%4<2)?'#f2e7d8':city?'#e44769':desert?'#c95630':'#c85844',s,t,half*side,d,.28);
       top(lit,'#ebdfca',s,t,(half-1.7)*side,(half-3.2)*side,.24);
       top(lit,'#566172',s,t,d,d+side*9,.18);
       strip(lit,'#424b59',s,t,d+side*7,d+side*8,0,5.8);
@@ -77,8 +83,26 @@ export function createTrackWorld(scene,track) {
     }
     if(i%7<3) for(const f of [-.34,.34]) top(lit,'#9ea7a6',s,t,half*f-.6,half*f+.6,.19);
   }
-  for(let i=0;i<14;i++) for(let j=0;j<3;j++)
-    top(neon,(i+j)%2?'#27323a':'#e5eee8',j*4-6,j*4-2,-half+i*track.width/14,-half+(i+1)*track.width/14,.55);
+  // Brushed rubber follows the actual racing line through each named turn.
+  const grooveMap=tex(128,256,(g,w,h)=>{
+    const data=g.createImageData(w,h);
+    const grain=Array.from({length:w},()=>.4+.6*random());
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const j=(y*w+x)*4,f=Math.sin(Math.PI*x/w)**1.8*Math.sin(Math.PI*y/h)**.65;
+      data.data.set([18,23,30,f*grain[x]*100],j);
+    }
+    g.putImageData(data,0,0);
+  });
+  const rubber=mat(T.MeshBasicMaterial,{map:grooveMap,transparent:true,depthWrite:false});
+  for(const turn of track.corners){
+    const center=(u)=>turn.d*(.19+.65*Math.cos((u-.51)*Math.PI*1.6));
+    for(let i=0;i<18;i++){
+      const a=i/18,b=(i+1)/18,ss=turn.s+(a-.51)*280,tt=turn.s+(b-.51)*280;
+      plans.face(rubber,'#fff',p(ss,center(a)-19,.31),p(ss,center(a)+19,.31),p(tt,center(b)+19,.31),p(tt,center(b)-19,.31),[0,a,1,a,1,b,0,b]);
+    }
+  }
+  for(let i=0;i<16;i++) for(let j=0;j<4;j++)
+    top(neon,(i+j)%2?'#101621':'#f5f6eb',j*9-18,j*9-9,-half+i*track.width/16,-half+(i+1)*track.width/16,.59);
   for(let i=0;i<6;i++){
     const s=-44-i*34,d=(i%2?1:-1)*track.width*.21;
     top(lit,'#e3ddc3',s+19,s+20,d-14,d+14,.39);
@@ -145,34 +169,93 @@ export function createTrackWorld(scene,track) {
     const a=d+(reverse?1:-1)*w/2,b=2*d-a;
     plans.face(m,white,p(s,a,base),p(s,b,base),p(s,b,base+h),p(s,a,base+h));
   }
+  // Branch, stall paint and service shelter align with the physical drive-through lane.
+  const pit=track.pitLane,mid=pit.d,pitStart=pit.start-L;
+  for(let s=pitStart-16;s<pit.end+16;s+=8){
+    top(lit,'#394451',s,s+8,half-.02,mid+28,.12);
+    top(lit,'#6dbdc3',s,s+8,mid+pit.width/2,mid+pit.width/2+1.5,.35);
+    if(s%32<12)top(neon,'#ffb845',s,s+5,half+1,half+2.5,.46);
+  }
+  function pitSign(text){
+    const map=tex(768,144,(g,w,h)=>{
+      g.fillStyle='#152533';g.fillRect(0,0,w,h);
+      g.fillStyle='#ffc54b';g.fillRect(0,0,11,h);g.fillRect(0,h-7,w,7);
+      g.fillStyle='#fff1c4';g.font='italic 900 67px Arial';g.textAlign='center';g.textBaseline='middle';g.fillText(text,w/2,h*.5);
+    });
+    return mat(T.MeshBasicMaterial,{map});
+  }
+  const crew=pitSign('PIT LANE · TIRE CREW');
+  for(const s of [pitStart+7,-40]){
+    for(const d of [mid-20,mid+22]){
+      beam(steel,p(s,d,0),p(s,d,28),1.65);
+      beam('#ffd14b',p(s-1.5,d,.5),p(s-1.5,d,28),.57,6,neon);
+    }
+    sign(crew,s-1.65,mid,49,9.4,23.5);
+  }
+  for(let j=0;j<4;j++){
+    const s=pitStart+64+j*46;
+    top(lit,'#596471',s,s+35,mid-10,mid+14,.30);
+    for(const d of [mid-10,mid+13])top(neon,'#ffe59b',s,s+35,d,d+.82,.38);
+    top(neon,'#ffe59b',s,s+1,mid-10,mid+14,.38);
+    const outerD=mid+32,k=track.sampleAtS(s).angle;
+    plans.box(lit,'#4b5962',...p(s,outerD+7,6),10,12,24,0,Math.PI/2-k);
+    for(const off of [-10,10])beam('#93a2a4',p(s+off,outerD-9,.6),p(s+off,outerD-9,14.7),.51,6);
+    for(let row=0;row<4;row++)plans.box(lit,'#82949a',...p(s,outerD+1.6,2.4+row*2.5),1.5,.32,17,0,Math.PI/2-k);
+    for(const dz of [-6,6])beam('#18303e',p(s+dz,outerD-10,2),p(s+dz,outerD-10,5.3),2.6,12);
+    plans.box(neon,j%2?'#e6a43c':'#58bbcd',...p(s,outerD,15),23,1,31,0,Math.PI/2-k);
+    for(const n of [0,1])beam('#222930',p(s+13,outerD-10,n*2),p(s+13,outerD-10,n*2+2),3.7,10);
+  }
+  for(const turn of track.corners){
+    const curb=Math.sign(turn.d)*(half+.8);
+    for(const offset of [-8,0,8]){
+      beam('#203541',p(turn.s+offset,curb,.2),p(turn.s+offset,curb,7.3),1.22,7);
+      beam('#71ff85',p(turn.s+offset,curb,4),p(turn.s+offset,curb,7.7),1.3,7,neon);
+    }
+  }
   const gate=label('START / FINISH',true);
   // A driver's screen-right is +d while they approach the front face.
-  sign(gate,-6,0,2*(outer+7),27,47);sign(gate,6,0,2*(outer+7),27,47,true);
+  // Thin illuminated scoring blade leaves a clear sightline to the racing line.
+  const beamTop=city?85:77, blade=city?14:17;
+  const gateD=city?-outer*.77:0,gateWidth=city?outer*.99:outer*1.61;
+  sign(gate,-5,gateD,gateWidth,blade,beamTop-blade-1);
+  sign(gate,5,gateD,gateWidth,blade,beamTop-blade-1,true);
+  if(city) {
+    // A cantilevered left-hand timing panel leaves the opening S visible through the bridge.
+    for(const z of [-4,4])for(const y of [beamTop-blade-2,beamTop]){
+      beam(steel,p(z,-outer*1.29,y),p(z,-outer*.27,y),1.0);
+      beam('#70e3ef',p(z-1,-outer*1.26,y+.4),p(z-1,-outer*.28,y+.4),.37,5,neon);
+    }
+    for(let j=0;j<11;j++){
+      const d=-outer+j*outer*2/11;
+      beam(steel,p(-5,d,beamTop-4),p(-5,d+outer*2/11,beamTop),.61);
+    }
+  }
   for(const side of [-1,1]) {
     const d=side*(outer+9);
     for(const s of [-6,6]) {
-      beam(steel,p(s,d,-6),p(s,d,75),2.5);
-      beam(accent,p(s,d-side*2.4,8),p(s,d-side*2.4,68),.68,5,neon);
+      beam(steel,p(s,d,-6),p(s,d,beamTop),1.6);
+      beam(accent,p(s,d-side*2.4,8),p(s,d-side*2.4,beamTop-3),.68,5,neon);
     }
-    for(let j=0;j<5;j++) beam(steel,p(-6,d,j*13),p(6,d,j*13+13),1.2);
+    for(let j=0;j<6;j++) beam(steel,p(-6,d,j*beamTop/6),p(6,d,(j+1)*beamTop/6),.75);
   }
-  for(const h of [46,74]) {
-    for(const s of [-6,6]) beam(steel,p(s,-outer-10,h),p(s,outer+10,h),1.3);
+  for(const h of [beamTop-4,beamTop]) {
+    for(const s of [-6,6]) beam(steel,p(s,-outer-10,h),p(s,outer+10,h),city?.78:1.3);
     for(let i=-4;i<4;i++) beam(steel,p(-6,i*outer/4,h),p(6,(i+1)*outer/4,h),1.2);
   }
-  const gantryBar=p(-7.6,0,43.4), yaw=Math.PI/2-track.sampleAtS(0).angle;
-  plans.box(lit,'#16212e',...gantryBar,48,7,4,0,yaw);
+  const gantryBar=p(-7.6,0,beamTop-blade-4.5), yaw=Math.PI/2-track.sampleAtS(0).angle;
+  plans.box(lit,'#16212e',...gantryBar,46,5.2,3.4,0,yaw);
   const signals=[];
   for(let i=0;i<5;i++){
     const lamp=new T.Mesh(new T.SphereGeometry(2.05,8,6),new T.MeshBasicMaterial());
-    lamp.position.fromArray(p(-10.1,(i-2)*8.6,43.45)); root.add(lamp);signals.push(lamp);
+    lamp.position.fromArray(p(-10.1,(i-2)*8.6,beamTop-blade-4.45)); root.add(lamp);signals.push(lamp);
   }
   const sign100=label('100'), sign50=label('50');
-  for(const pivot of [0,.21*L,track.rampS,.73*L]){
+  for(const pivot of [...track.corners.map(t=>t.s),...(mountain?[track.rampS]:[])]){
     for(const [n,material] of [[100,sign100],[50,sign50]]){
-      const s=pivot-n*1.85,d=mountain?half+6:outer+14;
+      const s=pivot-n,d=mountain?half+28:outer+12;
       for(const side of [-1,1]){
-        beam(steel,p(s,side*d,0),p(s,side*d,23),1.5);
+        if(side===1 && (s>L-330||s<70))continue;
+        beam(steel,p(s,side*d,0),p(s,side*d,23),1.25);
         sign(material,s-2.5,side*d,16,11.5,18);
       }
     }
