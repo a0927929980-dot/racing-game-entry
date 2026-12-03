@@ -241,6 +241,17 @@ test('Suite 1 — Track Spline Geometry (tracks.js & sim/trackModel.js)', () => 
   assert.ok(Math.abs(switchProj.s - 152 * rainyModel.ds) < 1.0);
   assert.ok(Math.abs(switchProj.d) < 1.0);
   assert.equal(switchProj.onTrack, true);
+
+  // Regression: project() non-finite coordinate guards return deterministic finite fallback
+  for (const [nx, ny, nh] of [[NaN, NaN, NaN], [Infinity, -Infinity, null], [100, NaN, 0], [NaN, 100, 0]]) {
+    const p = rainyModel.project(nx, ny, nh);
+    assert.equal(p.s, 0);
+    assert.equal(Object.is(p.d, 0), true);
+    assert.equal(p.idx, 0);
+    assert.equal(p.tangentAngle, rainyModel.points[0].angle);
+    assert.equal(Number.isFinite(p.tangentAngle), true);
+    assert.deepEqual([p.onTrack, p.onCurb, p.offTrack], [false, false, true]);
+  }
 });
 
 test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', () => {
@@ -425,6 +436,141 @@ test('Suite 2 — Core Utilities (core/math.js, core/rng.js, core/storage.js)', 
   assert.equal(loadProfile().credits, 750);
   resetProfile();
   assert.equal(loadProfile().credits, DEFAULT_PROFILE.credits);
+
+  // Regression: sanitizeProfile -0 normalization, Array rejection, and multi-read getter TOCTOU
+  const negZeroUpgrades = sanitizeProfile(JSON.parse('{"upgrades":{"engine":-0}}'));
+  assert.deepStrictEqual(negZeroUpgrades, DEFAULT_PROFILE);
+
+  const negZeroFields = sanitizeProfile(
+    JSON.parse('{"credits":-0,"totalDriftScore":-0,"racesCompleted":-0,"upgrades":{"engine":-0,"turbo":-0,"tires":-0,"nitro":-0},"bestLaps":{"night_city":-0}}'),
+  );
+  assert.deepStrictEqual(negZeroFields, { ...DEFAULT_PROFILE, credits: 0 });
+  assert.equal(Object.is(negZeroFields.credits, 0), true);
+  assert.equal(Object.is(negZeroFields.totalDriftScore, 0), true);
+  assert.equal(Object.is(negZeroFields.racesCompleted, 0), true);
+
+  const arrProf = [];
+  arrProf.credits = 999;
+  arrProf.selectedTrackId = 'rainy_mountain';
+  assert.deepStrictEqual(sanitizeProfile(arrProf), DEFAULT_PROFILE);
+
+  const getterCounts = Object.fromEntries(
+    [
+      'credits',
+      'upgrades',
+      'bestLaps',
+      'totalDriftScore',
+      'racesCompleted',
+      'selectedTrackId',
+      'selectedCarId',
+      'selectedMode',
+      'selectedWeather',
+      'muted',
+    ].map((k) => [k, 0]),
+  );
+  const toctouProfile = {
+    get credits() {
+      return ++getterCounts.credits === 1 ? 650 : NaN;
+    },
+    get upgrades() {
+      return ++getterCounts.upgrades === 1 ? { engine: 2, turbo: 1, tires: 0, nitro: 3 } : null;
+    },
+    get bestLaps() {
+      return ++getterCounts.bestLaps === 1 ? { night_city: 41234 } : null;
+    },
+    get totalDriftScore() {
+      return ++getterCounts.totalDriftScore === 1 ? 800 : NaN;
+    },
+    get racesCompleted() {
+      return ++getterCounts.racesCompleted === 1 ? 5 : NaN;
+    },
+    get selectedTrackId() {
+      return ++getterCounts.selectedTrackId === 1 ? 'desert_offroad' : 'INJECTED_TRACK';
+    },
+    get selectedCarId() {
+      return ++getterCounts.selectedCarId === 1 ? 'vortex_x' : 'INJECTED_CAR';
+    },
+    get selectedMode() {
+      return ++getterCounts.selectedMode === 1 ? 'time_trial' : 'invalid';
+    },
+    get selectedWeather() {
+      return ++getterCounts.selectedWeather === 1 ? 'rain' : 'invalid';
+    },
+    get muted() {
+      return ++getterCounts.muted === 1 ? true : 'invalid';
+    },
+  };
+  const sanToctou = sanitizeProfile(toctouProfile);
+  for (const [k, count] of Object.entries(getterCounts)) {
+    assert.equal(count, 1, `sanitizeProfile must read ${k} once (got ${count})`);
+  }
+  assert.deepStrictEqual(sanToctou, {
+    credits: 650,
+    upgrades: { engine: 2, turbo: 1, tires: 0, nitro: 3 },
+    bestLaps: { night_city: 41234 },
+    totalDriftScore: 800,
+    racesCompleted: 5,
+    selectedTrackId: 'desert_offroad',
+    selectedCarId: 'vortex_x',
+    selectedMode: 'time_trial',
+    selectedWeather: 'rain',
+    muted: true,
+  });
+
+  // Regression: clear() retry on minimal non-enumerable backing must not resurrect untouched keys
+  const retryMap = new Map([
+    ['test_retry_a', JSON.stringify(1)],
+    ['test_retry_b', JSON.stringify(2)],
+  ]);
+  let failRetryA = true;
+  const retryBacking = {
+    getItem: (k) => (retryMap.has(k) ? retryMap.get(k) : null),
+    setItem: (k, v) => { retryMap.set(k, v); },
+    removeItem: (k) => {
+      if (failRetryA && k === 'test_retry_a') {
+        failRetryA = false;
+        throw new Error('SecurityError');
+      }
+      retryMap.delete(k);
+    },
+  };
+  const retryStore = createStorage('test_retry_', retryBacking);
+  assert.equal(retryStore.getJson('a'), 1);
+  retryStore.clear();
+  assert.equal(retryStore.getJson('b', null), null);
+  retryStore.clear();
+  assert.equal(retryStore.getJson('b', null), null, 'untouched key must not resurrect after 2nd clear on non-enumerable backing');
+  assert.equal(retryStore.setJson('a', { restored: true }), true);
+  assert.deepEqual(retryStore.getJson('a', null), { restored: true });
+
+  // Enumerable backing resets backingClearFailed once enumeration + all removeItem succeed
+  const enumMap = new Map([
+    ['test_enum_a', JSON.stringify(1)],
+    ['test_enum_b', JSON.stringify(2)],
+  ]);
+  let failEnumA = true;
+  const enumBacking = {
+    get length() {
+      return enumMap.size;
+    },
+    key: (i) => Array.from(enumMap.keys())[i] ?? null,
+    getItem: (k) => (enumMap.has(k) ? enumMap.get(k) : null),
+    setItem: (k, v) => { enumMap.set(k, v); },
+    removeItem: (k) => {
+      if (failEnumA && k === 'test_enum_a') {
+        failEnumA = false;
+        throw new Error('SecurityError');
+      }
+      enumMap.delete(k);
+    },
+  };
+  const enumStore = createStorage('test_enum_', enumBacking);
+  assert.equal(enumStore.getJson('a'), 1);
+  enumStore.clear();
+  assert.equal(enumStore.getJson('b', null), null);
+  enumStore.clear();
+  assert.equal(enumMap.size, 0);
+  assert.equal(enumStore.getJson('b', null), null);
 });
 
 test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {
@@ -648,6 +794,49 @@ test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {
     const symRolled = rollItemForRank(1, totalRacers, () => Symbol());
     assert.ok(ITEM_IDS.includes(symRolled.id));
   }
+
+  // Regression: purchaseUpgrade getter TOCTOU on profile.upgrades/credits & Array rejection
+  let upgradeGetterReads = 0;
+  let creditGetterReads = 0;
+  let engineGetterReads = 0;
+  const trapUpgradesObj = {
+    get engine() {
+      return ++engineGetterReads === 1 ? 0 : 5;
+    },
+    turbo: 0,
+    tires: 0,
+    nitro: 0,
+  };
+  const trapProfile = {
+    get credits() {
+      return ++creditGetterReads === 1 ? 500 : NaN;
+    },
+    get upgrades() {
+      return ++upgradeGetterReads === 1 ? trapUpgradesObj : null;
+    },
+  };
+  const trapBuy = purchaseUpgrade(trapProfile, 'engine');
+  assert.equal(upgradeGetterReads, 1);
+  assert.equal(creditGetterReads, 1);
+  assert.equal(engineGetterReads, 1);
+  assert.equal(trapBuy.ok, true);
+  assert.equal(trapBuy.cost, 150);
+  assert.equal(trapBuy.profile.credits, 350);
+  assert.equal(trapBuy.profile.upgrades.engine, 1);
+
+  const arrProfile = [99];
+  arrProfile.credits = 500;
+  const arrBuy = purchaseUpgrade(arrProfile, 'engine');
+  assert.equal(arrBuy.ok, true);
+  assert.equal(arrBuy.cost, 150);
+  assert.equal(arrBuy.profile.credits, 150);
+  assert.equal(arrBuy.profile.upgrades.engine, 1);
+  assert.equal(Object.hasOwn(arrBuy.profile, '0'), false);
+
+  const arrUpgradesBuy = purchaseUpgrade({ credits: 500, upgrades: [4] }, 'engine');
+  assert.equal(arrUpgradesBuy.ok, true);
+  assert.equal(arrUpgradesBuy.cost, 150);
+  assert.equal(arrUpgradesBuy.profile.upgrades.engine, 1);
 });
 
 test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts Determinism', () => {

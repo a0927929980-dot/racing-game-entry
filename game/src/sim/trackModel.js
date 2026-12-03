@@ -157,6 +157,18 @@ export function createTrackModel(trackDef, lutCount = 400) {
   }
 
   function project(x, y, hintIdx = null) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return {
+        s: 0,
+        d: 0,
+        idx: 0,
+        tangentAngle: points[0].angle,
+        onTrack: false,
+        onCurb: false,
+        offTrack: true,
+      };
+    }
+
     const fallbackThreshSq = halfOuter * halfOuter;
     let res;
     if (Number.isInteger(hintIdx) && hintIdx >= 0 && hintIdx < lutCount) {

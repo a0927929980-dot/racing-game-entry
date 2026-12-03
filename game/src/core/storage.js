@@ -44,17 +44,27 @@ function resolveBackingStorage(backingStorage) {
 }
 
 export function sanitizeProfile(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const rawUpgrades = src.upgrades && typeof src.upgrades === 'object' ? src.upgrades : {};
+  const src = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const upgradesVal = src.upgrades;
+  const rawUpgrades =
+    upgradesVal !== null && typeof upgradesVal === 'object' && !Array.isArray(upgradesVal)
+      ? upgradesVal
+      : {};
   const clampLevel = (v) => {
     if (!Number.isFinite(v)) return 0;
     const n = Math.floor(v);
-    return n < 0 ? 0 : n > 5 ? 5 : n;
+    return n <= 0 ? 0 : n > 5 ? 5 : n;
   };
 
+  const rawEngine = Object.hasOwn(rawUpgrades, 'engine') ? rawUpgrades.engine : 0;
+  const rawTurbo = Object.hasOwn(rawUpgrades, 'turbo') ? rawUpgrades.turbo : 0;
+  const rawTires = Object.hasOwn(rawUpgrades, 'tires') ? rawUpgrades.tires : 0;
+  const rawNitro = Object.hasOwn(rawUpgrades, 'nitro') ? rawUpgrades.nitro : 0;
+
   const bestLaps = {};
-  if (src.bestLaps && typeof src.bestLaps === 'object' && !Array.isArray(src.bestLaps)) {
-    for (const [trackId, ms] of Object.entries(src.bestLaps)) {
+  const rawBestLaps = src.bestLaps;
+  if (rawBestLaps !== null && typeof rawBestLaps === 'object' && !Array.isArray(rawBestLaps)) {
+    for (const [trackId, ms] of Object.entries(rawBestLaps)) {
       if (
         typeof trackId === 'string' &&
         trackId.length > 0 &&
@@ -71,30 +81,49 @@ export function sanitizeProfile(raw) {
   const validModes = new Set(['time_trial', 'race', 'practice']);
   const validWeathers = new Set(['sunny', 'rain', 'night']);
 
+  const rawCredits = src.credits;
+  const rawTotalDriftScore = src.totalDriftScore;
+  const rawRacesCompleted = src.racesCompleted;
+  const rawSelectedTrackId = src.selectedTrackId;
+  const rawSelectedCarId = src.selectedCarId;
+  const rawSelectedMode = src.selectedMode;
+  const rawSelectedWeather = src.selectedWeather;
+  const rawMuted = src.muted;
+
   return {
-    credits: Number.isFinite(src.credits) ? Math.max(0, Math.floor(src.credits)) : DEFAULT_PROFILE.credits,
+    credits: Number.isFinite(rawCredits)
+      ? (rawCredits < 1 ? 0 : Math.floor(rawCredits))
+      : DEFAULT_PROFILE.credits,
     upgrades: {
-      engine: clampLevel(rawUpgrades.engine),
-      turbo: clampLevel(rawUpgrades.turbo),
-      tires: clampLevel(rawUpgrades.tires),
-      nitro: clampLevel(rawUpgrades.nitro),
+      engine: clampLevel(rawEngine),
+      turbo: clampLevel(rawTurbo),
+      tires: clampLevel(rawTires),
+      nitro: clampLevel(rawNitro),
     },
     bestLaps,
-    totalDriftScore: Number.isFinite(src.totalDriftScore)
-      ? Math.max(0, src.totalDriftScore)
+    totalDriftScore: Number.isFinite(rawTotalDriftScore)
+      ? (rawTotalDriftScore <= 0 ? 0 : rawTotalDriftScore)
       : DEFAULT_PROFILE.totalDriftScore,
-    racesCompleted: Number.isFinite(src.racesCompleted)
-      ? Math.max(0, Math.floor(src.racesCompleted))
+    racesCompleted: Number.isFinite(rawRacesCompleted)
+      ? (rawRacesCompleted < 1 ? 0 : Math.floor(rawRacesCompleted))
       : DEFAULT_PROFILE.racesCompleted,
-    selectedTrackId: typeof src.selectedTrackId === 'string' && Object.hasOwn(TRACKS_BY_ID, src.selectedTrackId)
-      ? src.selectedTrackId
-      : DEFAULT_PROFILE.selectedTrackId,
-    selectedCarId: typeof src.selectedCarId === 'string' && Object.hasOwn(CAR_BY_ID, src.selectedCarId)
-      ? src.selectedCarId
-      : DEFAULT_PROFILE.selectedCarId,
-    selectedMode: validModes.has(src.selectedMode) ? src.selectedMode : DEFAULT_PROFILE.selectedMode,
-    selectedWeather: validWeathers.has(src.selectedWeather) ? src.selectedWeather : DEFAULT_PROFILE.selectedWeather,
-    muted: typeof src.muted === 'boolean' ? src.muted : DEFAULT_PROFILE.muted,
+    selectedTrackId:
+      typeof rawSelectedTrackId === 'string' && Object.hasOwn(TRACKS_BY_ID, rawSelectedTrackId)
+        ? rawSelectedTrackId
+        : DEFAULT_PROFILE.selectedTrackId,
+    selectedCarId:
+      typeof rawSelectedCarId === 'string' && Object.hasOwn(CAR_BY_ID, rawSelectedCarId)
+        ? rawSelectedCarId
+        : DEFAULT_PROFILE.selectedCarId,
+    selectedMode:
+      typeof rawSelectedMode === 'string' && validModes.has(rawSelectedMode)
+        ? rawSelectedMode
+        : DEFAULT_PROFILE.selectedMode,
+    selectedWeather:
+      typeof rawSelectedWeather === 'string' && validWeathers.has(rawSelectedWeather)
+        ? rawSelectedWeather
+        : DEFAULT_PROFILE.selectedWeather,
+    muted: typeof rawMuted === 'boolean' ? rawMuted : DEFAULT_PROFILE.muted,
   };
 }
 
@@ -204,36 +233,48 @@ export function createStorage(namespace = 'brg_v2_', backingStorage = undefined)
     dirtyKeys.clear();
     deletedKeys.clear();
     restoredAfterClear.clear();
-    backingClearFailed = false;
 
     const backing = getBacking();
-    if (backing) {
-      try {
-        const toRemove = new Set();
-        for (const k of knownKeys) {
-          toRemove.add(namespace + k);
-        }
-        if (typeof backing.length === 'number' && typeof backing.key === 'function') {
-          for (let i = 0; i < backing.length; i++) {
-            const k = backing.key(i);
-            if (typeof k === 'string' && k.startsWith(namespace)) {
-              toRemove.add(k);
-            }
-          }
-        }
-        for (const fullKey of toRemove) {
-          try {
-            backing.removeItem(fullKey);
-          } catch {
-            backingClearFailed = true;
-            if (fullKey.startsWith(namespace)) {
-              deletedKeys.add(fullKey.slice(namespace.length));
-            }
-          }
-        }
-      } catch {
-        backingClearFailed = true;
+    if (!backing) {
+      backingClearFailed = false;
+      return;
+    }
+
+    let enumerated = false;
+    let clearFailed = false;
+    try {
+      const toRemove = new Set();
+      for (const k of knownKeys) {
+        toRemove.add(namespace + k);
       }
+      const len = backing.length;
+      if (Number.isInteger(len) && len >= 0 && typeof backing.key === 'function') {
+        for (let i = 0; i < len; i++) {
+          const k = backing.key(i);
+          if (typeof k === 'string' && k.startsWith(namespace)) {
+            toRemove.add(k);
+          }
+        }
+        enumerated = true;
+      }
+      for (const fullKey of toRemove) {
+        try {
+          backing.removeItem(fullKey);
+        } catch {
+          clearFailed = true;
+          if (fullKey.startsWith(namespace)) {
+            deletedKeys.add(fullKey.slice(namespace.length));
+          }
+        }
+      }
+    } catch {
+      clearFailed = true;
+    }
+
+    if (clearFailed) {
+      backingClearFailed = true;
+    } else if (enumerated) {
+      backingClearFailed = false;
     }
   }
 

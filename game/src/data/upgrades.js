@@ -69,7 +69,7 @@ export function getUpgradeCost(trackId, currentLevel) {
 }
 
 export function getUpgradeEffects(upgrades = {}) {
-  const src = upgrades && typeof upgrades === 'object' ? upgrades : {};
+  const src = upgrades !== null && typeof upgrades === 'object' && !Array.isArray(upgrades) ? upgrades : {};
   const engine = clampUpgradeLevel(src.engine);
   const turbo = clampUpgradeLevel(src.turbo);
   const tires = clampUpgradeLevel(src.tires);
@@ -211,36 +211,58 @@ export function createDefaultProfile() {
 }
 
 export function purchaseUpgrade(profile, trackId) {
-  const safeProfile = profile && typeof profile === 'object' ? profile : createDefaultProfile();
+  const safeProfile =
+    profile !== null && typeof profile === 'object' && !Array.isArray(profile)
+      ? profile
+      : createDefaultProfile();
   if (typeof trackId !== 'string' || !Object.hasOwn(UPGRADE_BY_ID, trackId)) {
     return { ok: false, reason: 'invalid_track', profile: safeProfile };
   }
 
-  const currentUpgrades = safeProfile.upgrades && typeof safeProfile.upgrades === 'object'
-    ? safeProfile.upgrades
-    : DEFAULT_UPGRADES;
-  const currentLevel = clampUpgradeLevel(currentUpgrades[trackId]);
+  const rawUpgrades = safeProfile.upgrades;
+  const currentUpgrades =
+    rawUpgrades !== null && typeof rawUpgrades === 'object' && !Array.isArray(rawUpgrades)
+      ? rawUpgrades
+      : DEFAULT_UPGRADES;
+
+  const levels = {
+    engine: clampUpgradeLevel(Object.hasOwn(currentUpgrades, 'engine') ? currentUpgrades.engine : 0),
+    turbo: clampUpgradeLevel(Object.hasOwn(currentUpgrades, 'turbo') ? currentUpgrades.turbo : 0),
+    tires: clampUpgradeLevel(Object.hasOwn(currentUpgrades, 'tires') ? currentUpgrades.tires : 0),
+    nitro: clampUpgradeLevel(Object.hasOwn(currentUpgrades, 'nitro') ? currentUpgrades.nitro : 0),
+  };
+  const currentLevel = levels[trackId];
   if (currentLevel >= MAX_UPGRADE_LEVEL) {
     return { ok: false, reason: 'max_level', profile: safeProfile };
   }
 
   const cost = getUpgradeCost(trackId, currentLevel);
-  const credits = Number.isFinite(safeProfile.credits) ? safeProfile.credits : 0;
+  const rawCredits = safeProfile.credits;
+  const credits = Number.isFinite(rawCredits) ? rawCredits : 0;
   if (cost === null || credits < cost) {
     return { ok: false, reason: 'insufficient_credits', profile: safeProfile };
   }
 
-  const nextProfile = {
-    ...safeProfile,
-    credits: credits - cost,
-    upgrades: {
-      engine: clampUpgradeLevel(currentUpgrades.engine),
-      turbo: clampUpgradeLevel(currentUpgrades.turbo),
-      tires: clampUpgradeLevel(currentUpgrades.tires),
-      nitro: clampUpgradeLevel(currentUpgrades.nitro),
-      [trackId]: currentLevel + 1,
-    },
+  const nextUpgrades = {
+    ...levels,
+    [trackId]: currentLevel + 1,
   };
+  const nextProfile = {};
+  for (const key of Object.keys(safeProfile)) {
+    if (key === 'credits') {
+      nextProfile.credits = credits - cost;
+    } else if (key === 'upgrades') {
+      nextProfile.upgrades = nextUpgrades;
+    } else {
+      nextProfile[key] = safeProfile[key];
+    }
+  }
+  if (!Object.hasOwn(nextProfile, 'credits')) {
+    nextProfile.credits = credits - cost;
+  }
+  if (!Object.hasOwn(nextProfile, 'upgrades')) {
+    nextProfile.upgrades = nextUpgrades;
+  }
 
   return { ok: true, cost, profile: nextProfile };
 }
