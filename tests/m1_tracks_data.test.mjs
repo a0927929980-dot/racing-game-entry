@@ -1,3 +1,4 @@
+import { readGameTree } from '../vendor/makefun-game.ts';
 import { segmentsIntersect, polylineSelfIntersects, polylinesIntersect } from './trackGeometry.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1056,24 +1057,41 @@ test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts D
     }
   }
 
-  // 3. Zero external URLs & CSP hazards in game/
-  const allGameFiles = collectFiles(GAME_ROOT);
-  const urlOrCspPattern = /https?:\/\/|['"`]\/\/[^/\s]|\beval\s*\(|new\s+Function\s*\(|document\.cookie|serviceWorker/;
-  for (const file of allGameFiles) {
-    const text = readFileSync(file, 'utf8');
-    assert.equal(urlOrCspPattern.test(text), false, `Forbidden external URL or CSP hazard in ${file}`);
-  }
-
-  for (const file of allGameFiles) {
-    const source = readFileSync(file, 'utf8');
-    assert.ok(!source.includes('//'), `Unexpected double slash in ${file}`);
-    const references = file.endsWith('.js') ? source.matchAll(/(?:from\s*|import\s*\(?\s*)['"]([^'"]+)['"]/g)
-      : file.endsWith('.html') ? source.matchAll(/(?:href|src)="([^"]+)"/g) : [];
-    for (const [, specifier] of references) {
-      if (specifier.startsWith('data:')) continue;
-      assert.match(specifier, /^\.\.?\//);
-      const dest = resolve(dirname(file), specifier);
-      assert.ok(!relative(GAME_ROOT, dest).startsWith('..') && statSync(dest).isFile(), specifier);
+  // Ask V8 for the actual module graph, including static re-exports in the minified vendor bundle.
+  const { files } = readGameTree(GAME_ROOT);
+  const sources = files.filter(f => f.cls === 'source');
+  const libraries = files.filter(f => f.cls === 'vendored');
+  const js = files.filter(f => /\.m?js$/.test(f.path)).map(f => f.path);
+  const moduleImports = JSON.parse(execFileSync(process.execPath, ['--experimental-vm-modules', '--no-warnings',
+    '--input-type=module', '-e', `
+      import { SourceTextModule } from 'node:vm';
+      import { readFileSync } from 'node:fs';
+      console.log(JSON.stringify(Object.fromEntries(process.argv.slice(1).map(path =>
+        [path, new SourceTextModule(readFileSync(path, 'utf8')).dependencySpecifiers]))));
+    `, ...js], { cwd: GAME_ROOT, encoding: 'utf8' }));
+  assert.ok(libraries.some(f => f.path === 'vendor/three.module.min.js'));
+  const bytes = sources.reduce((sum, f) => sum + f.bytes, 0);
+  assert.ok(bytes <= 148_000, `Authored game source is ${bytes} bytes (max 148,000)`);
+  for (const file of files) {
+    if (file.cls === 'asset' || !/\.(?:m?js|html|css)$/.test(file.path)) continue;
+    const source = readFileSync(join(GAME_ROOT, file.path), 'utf8');
+    assert.doesNotMatch(source, /\beval\s*\(|\bnew\s+Function\s*\(/, file.path);
+    if (file.cls === 'source') {
+      assert.doesNotMatch(source.replaceAll('http://www.w3.org/2000/svg', ''), /https?:\/\/|['"`]\/\/[^/\s]|document\.cookie|serviceWorker/, file.path);
+    }
+    const refs = moduleImports[file.path] || [];
+    if (file.path.endsWith('.html')) {
+      for (const match of source.matchAll(/\b(?:href|src)\s*=\s*["']([^"']+)["']/gi)) refs.push(match[1]);
+    }
+    if (file.path.endsWith('.css')) {
+      for (const match of source.matchAll(/url\(\s*['"]?([^)'"]+)['"]?\s*\)/gi)) refs.push(match[1]);
+    }
+    for (const ref of refs) {
+      if (ref.startsWith('data:') && !moduleImports[file.path]) continue;
+      assert.doesNotMatch(ref, /^\/|^[\w+.-]+:/, `${file.path} → ${ref}`);
+      if (moduleImports[file.path]) assert.match(ref, /^\.\.?\//, file.path);
+      const dest = resolve(GAME_ROOT, dirname(file.path), ref);
+      assert.ok(!relative(GAME_ROOT, dest).startsWith('..') && statSync(dest).isFile(), ref);
     }
   }
 
@@ -1100,9 +1118,16 @@ test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts D
     const parsed = JSON.parse(buf1.toString('utf8'));
     assert.equal(parsed.schema, 'makefun/dossier/v1');
     assert.doesNotMatch(parsed.text, /source left out|lines not shown/);
-    for (const file of allGameFiles) {
-      const heading = '### game/' + relative(GAME_ROOT, file) + ' (';
-      assert.ok(parsed.text.includes(heading), heading);
+    assert.ok(Buffer.byteLength(parsed.text) <= 152_000);
+    assert.ok(parsed.text.includes(`Source files: ${sources.length} (${bytes} bytes)`));
+    assert.ok(parsed.text.includes(`Vendored files: ${libraries.length} (${libraries.reduce((n, f) => n + f.bytes, 0)} bytes)`));
+    for (const file of libraries) assert.ok(parsed.text.includes(`game/${file.path} (${file.bytes} bytes)`), file.path);
+    for (const file of sources) {
+      assert.ok(parsed.text.includes('### game/' + file.path + ' ('), file.path);
+      assert.ok(parsed.text.includes(readFileSync(join(GAME_ROOT, file.path), 'utf8').trimEnd()), file.path);
+    }
+    for (const file of files.filter(f => f.cls === 'asset')) {
+      assert.deepEqual(readFileSync(join(out1, 'game', file.path)), readFileSync(join(GAME_ROOT, file.path)));
     }
     assert.ok(statSync(join(out1, 'game', 'index.html')).isFile());
   } finally {

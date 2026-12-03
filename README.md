@@ -1,44 +1,42 @@
-# Apex Horizon — 2D Arcade Racing (`best-racing-game-20261202-2000`)
+# Apex Horizon — 3D Arcade Racing (`best-racing-game-20261202-2000`)
 
 [![make.fun · best-racing-game-20261202-2000](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 [![rank](https://make.fun/badge/best-racing-game-20261202-2000/a0927929980-dot/racing-game-entry/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 [![reward](https://make.fun/badge/best-racing-game-20261202-2000/a0927929980-dot/racing-game-entry/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 
-Offline 2D top-down arcade racing game built with zero external runtime dependencies.
+A three-lap arcade racer with a local Three.js WebGL chase camera, rear-view mirror, overhead helicopter view and Canvas tactical view. All tracks, chassis, art and audio load offline.
 
-## Features
-- **3 Themed Tracks**: Night City (`城市夜赛`), Desert Offroad (`沙漠越野`), Rainy Mountain (`雨夜山道`) with distinct palettes, road surfaces, hazards, and difficulty ratings.
-- **6 Selectable Cars**: Distinct top-down silhouettes and Speed / Accel / Handling stat profiles (`Apex-GT`, `Vortex-X`, `Drift-86`, `Dune-Ranger`, `Phantom-EV`, `Iron-Bull`).
-- **3 Game Modes**: Time Trial (`计时赛` with deterministic par/best ghost), Race (`竞速赛` vs 5 AI opponents), and Free Practice (`自由练习`).
-- **8 Power-ups**: Nitro Boost, Energy Shield, Banana Peel, Homing Missile, Oil Slick, EMP Shockwave, Magnet Pull, and Phantom Overdrive.
-- **Core Mechanics**: 3-tier drift mini-turbos & drift score banking, nitro boost gauge, 4-track Garage upgrade system, live Sunny/Rain/Night weather switching, procedural Web Audio SFX, and complete HUD (lap, position, timers, nitro, item slot, minimap).
+## Racing
 
-The five start lights share a rev meter. Feather the throttle and hold it in the green band at lights-out for a launch boost. The 100 and 50 boards mark the approach to sharp corners. Brake before turn-in or start a drift early to carry more speed out of the apex.
+Race Night City, Desert Offroad and Rainy Mountain in a single race, time trial, free practice or the three-round Grand Prix Cup. The six chassis have different bodies, handling and acceleration. Score 25, 18, 15, 12, 10 or 8 championship points by position and earn two more for the fastest lap. Refit between rounds using race credits.
+
+Hold the launch RPM in the green band at lights-out. Follow a rival closely to charge a slipstream, steer through the cyan boost pads, and land the bridge crest on the road for a boost. Carry a drift through a turn to bank a mini-turbo on release. Sector colours compare the split with the session and personal bests. Time Trial records your fastest lap as a 3D echo.
 
 ## Controls
-- `W` / `ArrowUp`: Accelerate
-- `S` / `ArrowDown`: Brake / Reverse
-- `A` / `D` or `ArrowLeft` / `ArrowRight`: Steer
-- `Space`: Drift (charge Tier 1–3 mini-turbo & nitro)
-- `Shift`: Activate Nitro
-- `E`: Use Held Power-up
-- `V`: Cycle Weather (Sunny / Rain / Night)
-- `P` / `Esc`: Pause
 
-## Run Locally
+| Action | Input |
+| --- | --- |
+| Accelerate, brake and steer | WASD or arrow keys |
+| Drift, nitro and use item | Space, Shift and E |
+| Switch chase, helicopter and tactical cameras | C |
+| Toggle mouse steering | M or the HUD button |
+| Drive with the mouse | Move horizontally to steer, hold left to accelerate, hold right to drift |
+| Change weather, pause | V and P / Esc |
 
-```sh
-node serve.ts
-```
+## Run locally
 
-Open `http://127.0.0.1:8080` in desktop Chrome.
+Run `node serve.ts` and open `http://127.0.0.1:8080` in desktop Chrome. Tactical view also works when WebGL is unavailable. A static HTTP server can serve the contents of `game/` directly.
 
-## Verify & Package
+## Verify and package
 
 ```sh
 node --test tests/*.test.mjs
+node tests/offline_race.mjs
+node tests/capture_v3_shots.mjs
 MAKEFUN_OUTPUT_DIR=/tmp/mf_out node main.ts
 ```
+
+The two browser checks launch headless desktop Chrome with external requests blocked. Set `CHROME_BIN` to choose the Chrome executable. The capture script drives the same race engine used during play. The studio portraits and circuit meshes are built from the original modeling tools in `tools/art/`. The runtime includes the MIT-licensed Three.js r180 distribution in `game/vendor/`.
 
 ---
 

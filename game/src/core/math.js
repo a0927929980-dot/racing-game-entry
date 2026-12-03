@@ -39,40 +39,17 @@ export function lerpAngle(from, to, t) {
   return wrapAngle(from + angleDiff(from, to) * t);
 }
 
-export function catmullRomPoint(p0, p1, p2, p3, t) {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return {
-    x: 0.5 * (
-      2 * p1.x +
-      (-p0.x + p2.x) * t +
-      (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
-      (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3
-    ),
-    y: 0.5 * (
-      2 * p1.y +
-      (-p0.y + p2.y) * t +
-      (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
-      (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3
-    ),
-  };
+function spline(a,b,c,d,t,tangent) {
+  const t2=t*t;
+  function axis(k) {
+    const p=a[k],q=b[k],r=c[k],s=d[k];
+    const linear=-p+r, square=2*p-5*q+4*r-s, cubic=-p+3*q-3*r+s;
+    return .5*(tangent ? linear+2*square*t+3*cubic*t2 : 2*q+linear*t+square*t2+cubic*(t2*t));
+  }
+  return {x:axis('x'),y:axis('y')};
 }
-
-export function catmullRomTangent(p0, p1, p2, p3, t) {
-  const t2 = t * t;
-  return {
-    x: 0.5 * (
-      (-p0.x + p2.x) +
-      2 * (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t +
-      3 * (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t2
-    ),
-    y: 0.5 * (
-      (-p0.y + p2.y) +
-      2 * (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t +
-      3 * (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t2
-    ),
-  };
-}
+export const catmullRomPoint=(a,b,c,d,t)=>spline(a,b,c,d,t,false);
+export const catmullRomTangent=(a,b,c,d,t)=>spline(a,b,c,d,t,true);
 
 export function sampleClosedSpline(controlPoints, samplesPerSegment = 32) {
   if (!Array.isArray(controlPoints) || controlPoints.length < 3) {

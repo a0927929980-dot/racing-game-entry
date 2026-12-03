@@ -1,89 +1,57 @@
 import { CARS } from '../data/cars.js';
 import { TRACKS } from '../data/tracks.js';
-import { getEffectiveCarStats, getUpgradeCost, MAX_UPGRADE_LEVEL, UPGRADE_TRACKS } from '../data/upgrades.js';
-import { createTrackModel } from '../sim/trackModel.js';
-import { drawCircuitPlan } from '../render/minimapRenderer.js';
-import { detectCorners } from '../render/trackRenderer.js';
-import { renderCarPreviewCanvas } from '../render/carSilhouettes.js';
+import { getEffectiveCarStats, getUpgradeCost, UPGRADE_TRACKS } from '../data/upgrades.js';
 
-const modes = { race: 'Race · 6 cars', time_trial: 'Time trial', practice: 'Practice' };
-const weather = { sunny: 'Sun', rain: 'Rain', night: 'Night' };
-const surfaces = ['Street asphalt', 'Loose dirt', 'Mountain pass'];
-const classes = ['GT coupe', 'Open wheel', 'Wedge fastback', 'Trophy truck', 'Electric prototype', 'V8 muscle'];
-const perks = ['Balanced grip', 'Highest top speed', '+25% drift charge', '55% terrain resistance', 'Instant torque', '+20% nitro range'];
-const circuits = TRACKS.map(t => createTrackModel(t));
+const modes = { race:'Single Race', championship:'Grand Prix Cup', time_trial:'Time Trial', practice:'Practice' };
+const weather = { sunny:'Sun', rain:'Rain', night:'Night' };
+const surfaces = ['Street asphalt','Canyon dirt','Alpine pass'];
+const classes = ['GT3 coupe','Formula','JDM fastback','Trophy truck','Le Mans prototype','V8 muscle'];
+const perks = ['Balanced grip','Top speed','Drift charge +25%','Terrain resist +55%','Instant torque','Nitro range +20%'];
+const statLabels = { speed:'SPD', accel:'ACC', handling:'HND' };
 
-function drawTrackPreview(canvas, model) {
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
-  const pal = model.palette;
-  ctx.fillStyle = pal.terrain;
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = pal.terrainAccent;
-  ctx.lineWidth = 2;
-  for (let y = -10; y < h + 60; y += 18) {
-    ctx.beginPath();
-    if (model.id === 'night_city') {
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.moveTo(y * 2, 0);
-      ctx.lineTo(y * 2 - 50, h);
-    } else {
-      ctx.moveTo(0, y);
-      ctx.bezierCurveTo(w * 0.35, y - 70, w * 0.6, y + 35, w, y - 45);
-    }
-    ctx.stroke();
-  }
-  drawCircuitPlan(ctx, model, 0, 0, w, h);
-}
-
-function selectors(title, values, current, key) {
-  return `<div class="selectors"><b>${title}</b>${Object.entries(values).map(([id, name]) =>
-    `<button data-${key}-id="${id}" aria-pressed="${id === current}">${name}</button>`).join('')}</div>`;
+function choices(title, values, current, key, locked) {
+  return `<div class="choices"><h2>${title}</h2><div>${Object.entries(values).map(([id,name]) =>
+    `<button data-${key}-id="${id}" aria-pressed="${id===current}" ${locked ? 'disabled' : ''}>${name}</button>`).join('')}</div></div>`;
 }
 
 export function createSetupScreen(root, handlers) {
-  function render(profile) {
-    const record = profile.bestLaps[profile.selectedTrackId];
-    root.innerHTML = `<div class="setup-shell">
-      <header class="garage-top"><h1><i class="apex-mark" aria-hidden="true"></i>APEX HORIZON</h1>
-        <div><span>TRACK BEST <strong>${Number.isFinite(record) ? (record / 1000).toFixed(2) + 's' : '—'}</strong></span>
-        <span data-testid="credits-display">CREDITS <strong>${profile.credits} CR</strong></span>
-        <button data-action="toggle-mute">Sound ${profile.muted ? 'off' : 'on'}</button></div></header>
-      <section class="track-menu"><h2>Circuit selection <small>赛道</small></h2><div class="garage-grid">
-      ${TRACKS.map((t, i) => `<button class="track-card" data-track-id="${t.id}" aria-pressed="${t.id === profile.selectedTrackId}" style="--paint:${t.palette.accent}">
-        <canvas width="320" height="170" data-track-art="${i}"></canvas><span class="track-spec"><small>${surfaces[i]}</small><strong>${t.nameEn}</strong><span>${t.name} · ${detectCorners(circuits[i]).length} turns</span></span></button>`).join('')}</div></section>
-      <section class="car-menu"><h2>Starting lineup <small>车辆选择</small></h2><div class="garage-grid">
-      ${CARS.map((car, i) => {
-        const stats = getEffectiveCarStats(car.id, profile.upgrades).uiBars.total;
-        return `<button class="car-card" data-car-id="${car.id}" aria-pressed="${car.id === profile.selectedCarId}" style="--paint:${car.visual.primaryColor}">
-          <canvas width="480" height="320" data-car-art="${i}"></canvas><span class="car-spec"><small>${classes[i]}</small><strong>${car.name}</strong>
-          <span class="perk">${perks[i]}</span><span class="stat-stack">${Object.entries(stats).map(([stat, value]) =>
-            `<span class="garage-stat"><b>${{ speed: 'SPD', accel: 'ACC', handling: 'HND' }[stat]}</b><i><em style="width:${value * 100 / 12}%"></em></i><b>${value}</b></span>`).join('')}</span></span></button>`;
-      }).join('')}</div></section>
-      <section class="garage-tuning"><h2>Garage upgrades</h2>${UPGRADE_TRACKS.map(u => {
-        const level = profile.upgrades[u.id];
-        const cost = getUpgradeCost(u.id, level);
-        return `<button data-upgrade-id="${u.id}" title="${u.descriptionCn}" ${cost === null || cost > profile.credits ? 'disabled' : ''}><span>${u.nameEn} <b>${level}/${MAX_UPGRADE_LEVEL}</b></span><small>${cost === null ? 'MAX' : '+ ' + cost + ' CR'}</small></button>`;
+  function render(profile, cup) {
+    const inCup = Boolean(cup && !cup.complete);
+    const mode = inCup ? 'championship' : profile.selectedMode;
+    const trackId = inCup ? cup.trackId : mode==='championship' ? TRACKS[0].id : profile.selectedTrackId;
+    const record = profile.bestLaps[trackId];
+    root.innerHTML = `<main class="setup-shell"><header class="garage-top"><h1><i class="apex-mark"></i>APEX HORIZON</h1>
+      <div><span>TRACK BEST <b>${record ? (record/1000).toFixed(2)+'s' : '—'}</b></span><span data-testid="credits-display">CREDITS <b>${profile.credits} CR</b></span>
+      ${inCup?'<button data-action="leave">Leave cup</button>':''}<button data-action="mute">Sound ${profile.muted ? 'off' : 'on'}</button></div></header>
+      <section class="grid-room"><section><h2>Circuit selection</h2><div class="track-grid">${TRACKS.map((t,i) =>
+      `<button data-track-id="${t.id}" aria-pressed="${t.id===trackId}" ${mode==='championship' ? 'disabled' : ''} style="--paint:${t.palette.accent}">
+      <i style="background-position-x:${50*i}%"></i><small>${surfaces[i]}</small><strong>${t.nameEn}</strong></button>`).join('')}</div></section>
+      <section><h2>Vehicle showroom</h2><div class="car-grid">${CARS.map((car,i) => {
+      const stats = getEffectiveCarStats(car.id,profile.upgrades).uiBars.total;
+      return `<button data-car-id="${car.id}" aria-pressed="${car.id===profile.selectedCarId}" ${inCup?'disabled':''} style="--paint:${car.visual.primaryColor}">
+      <div class="car-art"><i style="background-position-x:${i*20}%"></i><small>${classes[i]}</small></div>
+      <div class="car-spec"><strong>${car.name}</strong><small>${perks[i]}</small><div class="stat-row">${Object.entries(stats).map(([k,v]) =>
+      `<span>${statLabels[k]} <b>${v}</b><i><em style="width:${v/12*100}%"></em></i></span>`).join('')}</div></div></button>`;
+      }).join('')}</div></section></section>
+      <section class="tuning"><h2>Garage upgrades</h2>${UPGRADE_TRACKS.map(u => {
+      const level = profile.upgrades[u.id], cost = getUpgradeCost(u.id,level);
+      return `<button data-upgrade-id="${u.id}" title="${u.descriptionCn}" ${cost===null || cost>profile.credits?'disabled':''}>${u.nameEn} <b>${level}/5</b><small>${cost===null?'MAX':cost+' CR ↑'}</small></button>`;
       }).join('')}</section>
-      <footer class="garage-footer"><div class="garage-options">${selectors('Mode', modes, profile.selectedMode, 'mode')}${selectors('Weather', weather, profile.selectedWeather, 'weather')}</div>
-        <button class="btn-start" data-action="start-race">START RACE <span>➜</span></button></footer>
-      <aside class="drive-keys"><b>WASD / ↑↓←→</b> DRIVE <b>SPACE</b> DRIFT <b>SHIFT</b> NITRO <b>E</b> ITEM <b>V</b> WEATHER <b>P</b> PAUSE</aside></div>`;
-    root.querySelectorAll('[data-car-art]').forEach(c => renderCarPreviewCanvas(c, CARS[c.dataset.carArt]));
-    root.querySelectorAll('[data-track-art]').forEach(c => drawTrackPreview(c, circuits[c.dataset.trackArt]));
+      <footer class="garage-footer">${choices('Race format',modes,mode,'mode',inCup)}${choices('Weather',weather,profile.selectedWeather,'weather')}
+      <button class="btn-start" data-action="start-race">${mode==='championship'?`Grand Prix · ${inCup?'Round '+cup.round:'3 circuits'}`:'Start race'} <span>→</span></button></footer>
+      <aside class="keys"><b>WASD / ↑↓←→</b> drive <b>Space</b> drift <b>Shift</b> nitro <b>E</b> item <b>C</b> camera <b>V</b> weather <b>P</b> pause <b>M</b> mouse steering · LMB gas / RMB drift</aside></main>`;
   }
-
   root.addEventListener('click', event => {
     const d = event.target.closest('button')?.dataset;
     if (!d) return;
-    if (d.trackId) handlers.onSelectTrack(d.trackId);
-    if (d.carId) handlers.onSelectCar(d.carId);
-    if (d.modeId) handlers.onSelectMode(d.modeId);
-    if (d.weatherId) handlers.onSelectWeather(d.weatherId);
+    for (const key of ['Track','Car','Mode','Weather']) {
+      const value=d[key.toLowerCase()+'Id'];
+      if(value) handlers['onSelect'+key](value);
+    }
     if (d.upgradeId) handlers.onBuyUpgrade(d.upgradeId);
-    if (d.action === 'toggle-mute') handlers.onToggleMute();
-    if (d.action === 'start-race') handlers.onStartRace();
+    if (d.action==='leave') handlers.onLeaveCup();
+    if (d.action==='mute') handlers.onToggleMute();
+    if (d.action==='start-race') handlers.onStartRace();
   });
-  return { render };
+  return {render};
 }

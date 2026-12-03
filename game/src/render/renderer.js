@@ -1,94 +1,66 @@
-import { clamp, lerp } from '../core/math.js';
-import { drawCar } from './carRenderer.js';
-import { drawHeadlights, drawWeatherOverlay, drawWorldPowerups } from './fxRenderer.js';
-import { drawMinimap } from './minimapRenderer.js';
-import { createTrackRenderer } from './trackRenderer.js';
-import { createTireTrails, drawVelocityStreaks, drawWheelAndExhaustFx } from './speedAndDriftFx.js';
+import { CARS, getCarDef } from '../data/cars.js';
+import { drawWorldPowerups, drawWeatherOverlay, drawHeadlights } from './fxRenderer.js';
 
-export function createRenderer(canvas, trackModel) {
-  const ctx = canvas.getContext('2d');
-  const track = createTrackRenderer(trackModel);
-  const trails = createTireTrails();
-  const line = trackModel.sampleAtS(0);
-  const camera = { x: 0, y: 0, zoom: 1, initialized: false };
-  const w = canvas.width, h = canvas.height;
-  let time = 0, finishers = 0, podiumPhoto;
+function loadArt(name) {
+  const image = new Image();
+  image.src = new URL('../../art/' + name + '.webp', import.meta.url).href;
+  return image;
+}
 
-  function advance(engine, dt) {
-    if (engine.phase === 'paused') return;
-    time += dt;
-    trails.advance(engine.racers, dt);
-    const p = engine.playerCar;
-    const look = clamp(p.speed * 0.17, 0, 105);
-    const follow = camera.initialized ? 1 - Math.exp(-dt * 9) : 1;
-    const zoom = 1.56 - clamp(p.speed / 680, 0, 1) * 0.20;
-    camera.x = lerp(camera.x, p.x + Math.cos(p.angle) * look, follow);
-    camera.y = lerp(camera.y, p.y + Math.sin(p.angle) * look, follow);
-    camera.zoom = lerp(camera.zoom, zoom, follow);
-    camera.initialized = true;
-    if (p.finished && engine.mode !== 'practice') {
-      camera.zoom = 1.47;
-      camera.x = line.x + w * 0.21 / camera.zoom;
-      camera.y = line.y;
-      finishers = engine.racers.filter(r => r.finished).length;
-      if (!podiumPhoto && finishers >= Math.min(3, engine.racers.length)) {
-        render(engine);
-        podiumPhoto = document.createElement('canvas');
-        podiumPhoto.width = w; podiumPhoto.height = h;
-        podiumPhoto.getContext('2d').drawImage(canvas, 0, 0);
-      }
-      if (engine.phase === 'finished') render(engine);
-    }
-  }
-
-  function render(engine) {
-    if (engine.phase === 'finished' && podiumPhoto) {
-      ctx.drawImage(podiumPhoto, 0, 0);
-      return;
-    }
-    const photo = finishers > 0;
-    const p = engine.playerCar;
-    ctx.fillStyle = trackModel.palette.terrain;
-    ctx.fillRect(0, 0, w, h);
+export function createRenderer(canvas, track) {
+  const ctx = canvas.getContext('2d'), asphalt = loadArt(track.id), sprites = loadArt('chassis');
+  let clock = 0;
+  const trails = [];
+  function drawCar(car, ghost) {
+    const def = getCarDef(car.carDefId), i = CARS.indexOf(def);
+    const length = def.visual.dimensions.length * 1.23;
     ctx.save();
-    ctx.translate(w / 2, h / 2);
-    ctx.scale(camera.zoom, camera.zoom);
-    ctx.translate(-camera.x, -camera.y);
-    track.draw(ctx, engine.weather);
-    if (engine.weather === 'night') drawHeadlights(ctx, engine.racers);
-    if (engine.phase === 'countdown' || (engine.phase === 'racing' && time < 3)) {
-      const hud = engine.getHudSnapshot();
-      ctx.save(); ctx.translate(line.x, line.y); ctx.rotate(line.angle);
-      const y = -trackModel.width / 2 - 47;
-      ctx.fillStyle = '#172231'; ctx.fillRect(-49, y - 9, 98, 18);
-      for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = hud.phase === 'racing' ? '#83ff64' : i < hud.launchLights ? '#ff4939' : '#4b4a51';
-        ctx.beginPath(); ctx.arc(-36 + i * 18, y, 6.4, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.restore();
-    }
-    trails.draw(ctx);
-    drawWorldPowerups(ctx, engine.powerups, engine.racers, time);
-    if (engine.ghostSample) drawCar(ctx, { ...engine.ghostSample, carDefId: p.carDefId }, { isGhost: true });
-    for (const r of engine.racers) {
-      drawWheelAndExhaustFx(ctx, r, time);
-      drawCar(ctx, r, { racers: engine.racers });
-    }
-    if (photo) {
-      for (let i = 0; i < 100; i++) {
-        const a = i * 2.39996 + time * 0.5, spread = Math.sqrt(i / 100);
-        const x = line.x + Math.cos(a) * spread * 195, y = line.y + Math.sin(a) * spread * 130;
-        ctx.save(); ctx.translate(x, y); ctx.rotate(a);
-        ctx.fillStyle = ['#fff5c3', '#ffb739', '#fff', trackModel.palette.accent][i % 4];
-        ctx.fillRect(0, 0, 2.5 + i % 4, 2); ctx.restore();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(car.angle + (car.visualSlipAngle || 0));
+    ctx.globalAlpha = ghost || car.phantomTimer > 0 ? 0.48 : 1;
+    if (car.nitroActive || car.boostTimer > 0) {
+      ctx.fillStyle = '#63fcff';
+      for (const side of [-7,7]) {
+        ctx.beginPath(); ctx.moveTo(-18,side-3); ctx.lineTo(-44,side); ctx.lineTo(-18,side+3); ctx.fill();
       }
     }
+    if (sprites.naturalWidth) ctx.drawImage(sprites,i*216,0,216,136,-length/2,-length*.315,length,length*.63);
+    else { ctx.fillStyle=def.visual.primaryColor; ctx.fillRect(-20,-9,40,18); }
     ctx.restore();
-    drawWeatherOverlay(ctx, engine.weather, w, h, time);
-    if (!photo) {
-      drawVelocityStreaks(ctx, p, w, h, time);
-      drawMinimap(ctx, trackModel, engine.racers, w - 206, 52, 186, 122);
-    }
   }
-  return { advance, render };
+  function render(engine) {
+    const p=engine.playerCar, zoom=1.5-Math.min(.19,p.speed/3100);
+    const finished=p.finished, point=finished ? track.points[0] : p;
+    ctx.fillStyle=track.palette.terrain; ctx.fillRect(0,0,1280,720);
+    ctx.save(); ctx.translate(finished ? 422 : 640,360); ctx.scale(zoom,zoom);
+    ctx.translate(-point.x,-point.y);
+    if(!finished) ctx.translate(-Math.cos(p.angle)*p.speed*.15,-Math.sin(p.angle)*p.speed*.15);
+    if(asphalt.naturalWidth) ctx.drawImage(asphalt,-530,-530);
+    for(const pad of track.boostPads) {
+      const a=track.sampleAtS(pad.s,pad.d);
+      ctx.save(); ctx.translate(a.x,a.y); ctx.rotate(a.angle);
+      ctx.fillStyle='#2aefff'; ctx.font='bold 22px system-ui'; ctx.textAlign='center'; ctx.fillText('›››',0,8); ctx.restore();
+    }
+    for(const puddle of track.puddles) if(!puddle.rainOnly || engine.weather==='rain') {
+      ctx.beginPath(); ctx.ellipse(puddle.x,puddle.y,puddle.radius,puddle.radius*.45,-.23,0,Math.PI*2);
+      ctx.fillStyle='#a3d4df66'; ctx.fill();
+    }
+    ctx.fillStyle='#10141da6';
+    for(const [x,y,angle] of trails) {
+      ctx.save(); ctx.translate(x,y); ctx.rotate(angle);
+      ctx.fillRect(-16,-10,13,3); ctx.fillRect(-16,7,13,3); ctx.restore();
+    }
+    if(engine.weather==='night') drawHeadlights(ctx,engine.racers);
+    drawWorldPowerups(ctx,engine.powerups,engine.racers,clock);
+    if(engine.ghostSample) drawCar({...engine.ghostSample,carDefId:p.carDefId},true);
+    for(const car of engine.racers) drawCar(car);
+    ctx.restore();
+    drawWeatherOverlay(ctx,engine.weather,1280,720,clock);
+  }
+  return {render, advance(engine,dt) {
+    clock+=dt;
+    if(!dt || engine.phase!=='racing') return;
+    for(const car of engine.racers) if(car.drifting) trails.push([car.x,car.y,car.angle]);
+    if(trails.length>320) trails.splice(0,trails.length-320);
+  }};
 }

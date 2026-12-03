@@ -76,7 +76,8 @@ export function stepLapTracking(racers, track, elapsedMs, totalLaps = 3, recorde
 }
 
 function ghostFrame(car, t) {
-  return { t, x: car.x, y: car.y, angle: car.angle || 0, s: car.s || 0, lap: car.lap || 1, speed: car.speed || 0 };
+  return { t, x: car.x, y: car.y, angle: car.angle || 0, s: car.s || 0, lap: car.lap || 1, speed: car.speed || 0,
+    d: car.d || 0, air: car.air ?? Math.max(0, (car.z ?? 0) - (car.groundZ ?? 0)) };
 }
 
 export function sampleGhostAtTime(frames, t, length = null) {
@@ -103,6 +104,7 @@ export function sampleGhostAtTime(frames, t, length = null) {
   const s = (a.s || 0) + deltaS * u;
   return {
     t, x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), angle: lerpAngle(a.angle || 0, b.angle || 0, u),
+    d: lerp(a.d || 0, b.d || 0, u), air: lerp(a.air || 0, b.air || 0, u),
     s: length > 0 ? wrap(s, length) : s, lap: a.lap || 1, speed: lerp(a.speed || 0, b.speed || 0, u), finished: false,
   };
 }

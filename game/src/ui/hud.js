@@ -1,63 +1,52 @@
 import { getItemDef } from '../data/items.js';
 import { getTrackDef } from '../data/tracks.js';
+import { drawCircuitPlan } from '../render/minimapRenderer.js';
 import { formatMs, ordinal } from './raceTime.js';
 
+const modeNames = {race:'Circuit',practice:'Practice',time_trial:'Time trial',championship:'Grand Prix'};
+const cameras = {'3d-chase':'Chase','3d-heli':'Heli','2d-topdown':'Tactical'};
+const signed = ms => (ms>0 ? '+' : '')+(ms/1000).toFixed(2)+'s';
+const glyphs = {flame:'♨',shield:'⬡',banana:'◒',missile:'➤',oil:'◉',bolt:'ϟ',magnet:'∪',ghost:'◇'};
 export function createHud(root, handlers) {
-  root.innerHTML = `
-    <section class="timing instrument">
-      <div class="hud-kicker" data-field="circuit"></div>
-      <div class="race-status"><strong data-field="rank"></strong><span data-field="lap"></span></div>
-      <div class="clock-row"><span>RACE</span><b data-field="race"></b></div>
-      <div class="clock-row"><span>LAP</span><b data-field="clock"></b></div>
-      <div class="clock-row"><span>BEST</span><b data-field="best"></b></div>
-      <small data-field="split"></small>
-    </section>
-    <nav class="race-buttons"><button data-act="weather" aria-label="Cycle weather"></button>
-      <button data-act="mute" aria-label="Toggle sound"></button><button data-act="pause">Ⅱ PAUSE</button></nav>
-    <section class="loadout instrument"><div class="hud-kicker">ITEM <kbd>E</kbd></div>
-      <b data-field="item"></b><small data-field="buff"></small></section>
-    <section class="telemetry instrument"><div class="hud-kicker" data-field="drive"></div>
-      <div class="speedo"><strong data-field="speed"></strong> KM/H</div>
-      <div class="nitro-meter"><i data-field="charge"></i></div>
-      <div class="meter-label"><span data-field="nitroMode">NITRO · SHIFT</span><b data-field="percent"></b></div></section>
-    <section class="start-panel instrument hidden" data-field="start">
-      <div class="start-lights">${'<i></i>'.repeat(5)}</div><b data-field="signal"></b>
-      <div class="rev-strip"><i data-field="rpm"></i></div><small>W / ↑ &nbsp; HOLD REVS IN GREEN AT GO</small></section>
-    <div class="pause-overlay hidden" data-field="pause"><section class="pause-card instrument">
-      <div class="hud-kicker">RACE CONTROL</div><h2>Paused</h2>
-      <p>WASD / arrows drive · Space drift<br>Shift nitro · E use item · V weather</p>
-      <button data-act="resume">Resume · P</button><button data-act="restart">Restart</button><button data-act="exit">Return to garage</button></section></div>`;
-  const fields = Object.fromEntries([...root.querySelectorAll('[data-field]')].map(el => [el.dataset.field, el]));
-  const buttons = Object.fromEntries([...root.querySelectorAll('[data-act]')].map(el => [el.dataset.act, el]));
-  const lamps = root.querySelectorAll('.start-lights i');
-  const actions = { pause: handlers.onTogglePause, resume: () => handlers.onTogglePause(false),
-    mute: handlers.onToggleMute, weather: handlers.onCycleWeather, restart: handlers.onRestart, exit: handlers.onExit };
-  root.onclick = event => actions[event.target.closest('button')?.dataset.act]?.();
-  function put(el, value) { if (el.textContent !== value) el.textContent = value; }
-
-  function update(hud, muted) {
-    const t = getTrackDef(hud.trackId);
-    put(fields.circuit, t.nameEn.toUpperCase() + '  /  ' + ({race:'CIRCUIT', practice:'PRACTICE', time_trial:'TIME TRIAL'}[hud.mode]));
-    put(fields.rank, ordinal(hud.position) + ' / ' + hud.totalRacers);
-    put(fields.lap, 'LAP ' + hud.lap + (hud.totalLaps ? '/' + hud.totalLaps : ''));
-    put(fields.race, formatMs(hud.raceTimeMs)); put(fields.clock, formatMs(hud.lapTimeMs)); put(fields.best, formatMs(hud.bestLapMs));
-    put(fields.split, hud.splitDeltaMs == null ? '' : 'GHOST ' + (hud.splitDeltaMs > 0 ? '+' : '') + (hud.splitDeltaMs / 1000).toFixed(2));
-    put(buttons.weather, hud.weather.toUpperCase() + ' · V'); put(buttons.mute, muted ? 'SOUND OFF' : 'SOUND ON');
-    const item = hud.activeItem && getItemDef(hud.activeItem);
-    put(fields.item, item ? item.nameEn : 'Empty slot');
-    fields.item.style.color = item ? item.color : '#b4c7cd';
-    put(fields.buff, Object.entries(hud.activeBuffs).filter(([,sec])=>sec>0).map(([name,sec])=>name.toUpperCase()+' '+sec.toFixed(1)+'s').join(' · '));
-    put(fields.drive, hud.playerFinished ? 'FINISH CAMERA' : hud.driftScore ? 'DRIFT ' + ['ENTRY','I','II','III'][hud.driftTier] + '   +' + hud.driftScore : hud.nitroActive ? 'NITRO ACTIVE' : 'GROUND SPEED');
-    put(fields.speed, String(hud.speedKmh));
-    put(fields.nitroMode, hud.nitroActive ? 'NITRO ACTIVE' : 'NITRO · SHIFT');
-    put(fields.percent, hud.nitro + '%'); fields.charge.style.width = hud.nitro + '%';
-    const staging = hud.phase === 'countdown';
-    fields.start.classList.toggle('hidden', !staging && !hud.countdownLabel && !hud.perfectLaunch);
-    fields.start.classList.toggle('green', !staging);
-    lamps.forEach((el,i) => el.classList.toggle('lit', !staging || i < hud.launchLights));
-    fields.rpm.style.left = (hud.launchRpm * 100) + '%';
-    put(fields.signal, staging ? 'LAUNCH CONTROL' : hud.perfectLaunch ? 'PERFECT LAUNCH +BOOST!' : 'GREEN · GO!');
-    fields.pause.classList.toggle('hidden', hud.phase !== 'paused');
-  }
-  return { update };
+  root.innerHTML = `<section class="timing glass"><header data-field="circuit"></header>
+    <div class="race-status"><strong data-field="rank"></strong><b data-field="lap"></b></div>
+    ${[['RACE','race'],['LAP','clock'],['BEST','best']].map(([label,id])=>`<div class="clock-row"><span>${label}</span><b data-field="${id}"></b></div>`).join('')}<div class="sectors">${[1,2,3].map(i=>`<b>S${i}<span data-field="s${i}"></span></b>`).join('')}</div><small data-field="ghost"></small></section>
+    <div class="mirror" data-field="mirror" aria-label="Rear-view mirror"><small>REAR VIEW</small></div>
+    <nav class="race-buttons">${['camera','mouse','weather','mute','pause'].map(id=>`<button data-act="${id}" data-testid="hud-${id}-btn"></button>`).join('')}</nav>
+    <section class="map-stack"><canvas width="150" height="86" data-field="map"></canvas><div class="loadout glass"><i data-field="icon"></i><div><small>POWER-UP <kbd>E</kbd></small><b data-field="item"></b><small data-field="buff"></small></div></div></section>
+    <section class="telemetry"><div class="state-line" data-field="draft"></div><div class="state-line" data-field="drive"></div>
+    <div class="cluster glass"><div class="gear"><div class="rpm-arc" data-field="arc"></div><small>GEAR</small><b data-field="gear"></b><small data-field="revs"></small></div>
+    <div class="speedo"><b data-field="speed"></b><small>KM/H</small></div><div class="nitro"><i data-field="charge"></i></div>
+    <div class="meter-label"><span>NITRO <kbd>⇧</kbd></span><b data-field="percent"></b></div></div></section>
+    <section class="start-panel glass" hidden data-field="start"><div class="start-lights">${'<i></i>'.repeat(5)}</div><b data-field="signal"></b>
+    <div class="rev-strip"><i data-field="rev"></i></div><small>Hold W in green at launch</small></section>
+    <div class="pause-overlay hidden" data-field="pause"><section class="pause-card glass"><h2>Race paused</h2>
+    <p>WASD / arrows drive · Space drift · Shift nitro · E item<br>C camera · V weather · M mouse steering · LMB gas / RMB drift</p>
+    <button data-act="resume">Resume · P</button><button data-act="restart">Restart race</button><button data-act="exit">Return to garage</button></section></div>`;
+  const indexed = key => Object.fromEntries([...root.querySelectorAll('[data-'+key+']')].map(el=>[el.dataset[key],el]));
+  const f=indexed('field'), b=indexed('act'), lamps=root.querySelectorAll('.start-lights i');
+  const map=f.map.getContext('2d');
+  const actions = {camera:handlers.onCycleCamera,mouse:handlers.onToggleMouse,weather:handlers.onCycleWeather,mute:handlers.onToggleMute,
+    pause:handlers.onTogglePause,resume:()=>handlers.onTogglePause(false),restart:handlers.onRestart,exit:handlers.onExit};
+  root.onclick = e => actions[e.target.closest('button')?.dataset.act]?.();
+  function put(el,text) { if (el.textContent!==text) el.textContent=text; }
+  return {update(h,muted,camera='3d-chase',mouse=false,model) {
+    put(f.circuit,getTrackDef(h.trackId).nameEn+' / '+modeNames[h.mode]);
+    put(f.rank,ordinal(h.position)+' / '+h.totalRacers); put(f.lap,(h.totalLaps===h.lap?'FINAL LAP ':'LAP ')+h.lap+(h.totalLaps?'/'+h.totalLaps:''));
+    put(f.race,formatMs(h.raceTimeMs)); put(f.clock,formatMs(h.lapTimeMs)); put(f.best,formatMs(h.bestLapMs));
+    h.sectors.forEach((s,i)=>{const el=f['s'+(i+1)];el.parentElement.className=s?.color||'';put(el,s?.deltaMs!=null?signed(s.deltaMs):'—');});
+    put(f.ghost,h.splitDeltaMs==null?'':'ECHO '+signed(h.splitDeltaMs));
+    put(b.camera,'C · '+cameras[camera]);put(b.mouse,'M · '+(mouse?'Mouse':'Keys'));put(b.weather,'V · '+h.weather);put(b.mute,muted?'Sound off':'Sound on');put(b.pause,'Ⅱ Pause');
+    f.mirror.hidden=camera!=='3d-chase'||h.playerFinished;
+    if(model) {map.clearRect(0,0,150,86);drawCircuitPlan(map,model,0,0,150,86,h.racersMinimap);}
+    const item=getItemDef(h.activeItem);put(f.item,item?.nameEn||'Empty slot');put(f.icon,glyphs[item?.icon]||'◇');f.icon.style.color=item?.color||'#8b9b9d';
+    put(f.buff,(h.empPulse?'EMP SHOCKWAVE · ':'')+Object.entries(h.activeBuffs).filter(([,sec])=>sec>0).map(([name,sec])=>name.toUpperCase()+' '+sec.toFixed(1)+'s').join(' · '));
+    put(f.draft,h.draftCharge>.05?'DRAFT SLINGSHOT  '+Math.round(h.draftCharge*100)+'%':'');
+    put(f.drive,h.landingTimer>0?'CLEAN LANDING +BOOST':h.airborne?'AIRBORNE':h.driftTier?'DRIFT '+['','I','II','III'][h.driftTier]+'  +'+h.driftScore:h.padTimer>0?'BOOST PAD':h.nitroActive?'NITRO ACTIVE':'');
+    put(f.gear,String(h.gear));put(f.revs,Math.round(h.rpm/100)*100+' RPM');put(f.speed,String(h.speedKmh));f.arc.style.setProperty('--rev',Math.min(1,h.rpm/9000)*270+'deg');
+    f.charge.style.width=h.nitro+'%';put(f.percent,h.nitro+'%');
+    const staging=h.phase==='countdown';f.start.hidden=!staging && !h.countdownLabel && !h.perfectLaunch;f.start.classList.toggle('green',!staging);
+    lamps.forEach((el,i)=>el.classList.toggle('lit',!staging || i<h.launchLights));f.rev.style.left=h.launchRpm*100+'%';
+    put(f.signal,staging?'LAUNCH CONTROL':h.perfectLaunch?'PERFECT LAUNCH +BOOST':'GREEN · GO');f.pause.classList.toggle('hidden',h.phase!=='paused');
+  }};
 }

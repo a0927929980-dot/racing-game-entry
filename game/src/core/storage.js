@@ -22,7 +22,7 @@ export function sanitizeProfile(raw) {
     racesCompleted: Math.floor(nonnegative(racesCompleted, 0)),
     selectedTrackId: typeof selectedTrackId === 'string' && Object.hasOwn(TRACKS_BY_ID, selectedTrackId) ? selectedTrackId : defaults.selectedTrackId,
     selectedCarId: typeof selectedCarId === 'string' && Object.hasOwn(CAR_BY_ID, selectedCarId) ? selectedCarId : defaults.selectedCarId,
-    selectedMode: ['race','time_trial','practice'].includes(selectedMode) ? selectedMode : defaults.selectedMode,
+    selectedMode: ['race','time_trial','practice','championship'].includes(selectedMode) ? selectedMode : defaults.selectedMode,
     selectedWeather: ['night','rain','sunny'].includes(selectedWeather) ? selectedWeather : defaults.selectedWeather,
     muted: muted === true,
   };

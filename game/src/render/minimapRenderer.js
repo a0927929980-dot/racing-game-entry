@@ -34,21 +34,10 @@ export function drawCircuitPlan(ctx, track, x, y, w, h, racers = null) {
   for (const car of racers.toSorted((a,b) => Number(a.isPlayer) - Number(b.isPlayer))) {
     ctx.beginPath();
     ctx.arc(ox + scale * car.x, oy + scale * car.y, car.isPlayer ? 4.2 : 3.1, 0, Math.PI * 2);
-    ctx.fillStyle = getCarDef(car.carDefId).visual.primaryColor;
+    ctx.fillStyle = car.color || getCarDef(car.carDefId).visual.primaryColor;
     ctx.fill();
     ctx.strokeStyle = car.isPlayer ? '#fffbe9' : '#14202a';
     ctx.lineWidth = car.isPlayer ? 1.7 : 0.8;
     ctx.stroke();
   }
-}
-
-export function drawMinimap(ctx, model, racers, x, y, w, h) {
-  ctx.save();
-  ctx.fillStyle = '#101d27ec';
-  ctx.strokeStyle = '#53636e';
-  ctx.lineWidth = 1;
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeRect(x, y, w, h);
-  drawCircuitPlan(ctx, model, x, y, w, h, racers);
-  ctx.restore();
 }
