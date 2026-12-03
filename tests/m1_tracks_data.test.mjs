@@ -38,6 +38,7 @@ import {
   DEFAULT_UPGRADES,
   UPGRADE_TRACKS,
   UPGRADE_BY_ID,
+  clampUpgradeLevel,
   getUpgradeCost,
   getUpgradeEffects,
   getEffectiveCarStats,
@@ -590,6 +591,63 @@ test('Suite 3 — Data Schemas (cars.js, items.js, upgrades.js)', () => {
   const vortexEff = getEffectiveCarStats(CAR_BY_ID.vortex_x, {});
   assert.equal(vortexEff.carId, 'vortex_x');
   assert.equal(vortexEff.physics.maxSpeed, CAR_BY_ID.vortex_x.physics.maxSpeed);
+
+  // Regression: deep-freeze immutability across all exported data structures
+  function collectUnfrozen(value, path, seen = new WeakSet()) {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return [];
+    seen.add(value);
+    const unfrozen = Object.isFrozen(value) ? [] : [path];
+    for (const key of Object.getOwnPropertyNames(value)) {
+      unfrozen.push(...collectUnfrozen(value[key], `${path}.${key}`, seen));
+    }
+    return unfrozen;
+  }
+
+  for (const [name, obj] of [
+    ['CARS', CARS],
+    ['CAR_BY_ID', CAR_BY_ID],
+    ['ITEMS', ITEMS],
+    ['ITEM_BY_ID', ITEM_BY_ID],
+    ['UPGRADE_TRACKS', UPGRADE_TRACKS],
+    ['UPGRADE_BY_ID', UPGRADE_BY_ID],
+    ['UPGRADE_COSTS', UPGRADE_COSTS],
+    ['TRACKS', TRACKS],
+    ['TRACKS_BY_ID', TRACKS_BY_ID],
+  ]) {
+    assert.deepEqual(collectUnfrozen(obj, name), [], `${name} must have 0 unfrozen nested objects`);
+  }
+  assert.throws(() => {
+    TRACKS[0].controlPoints[0].x = 99999;
+  }, TypeError);
+  assert.throws(() => {
+    TRACKS[0].puddleSpecs[0].radius = 99999;
+  }, TypeError);
+
+  // Regression: getEffectiveCarStats TOCTOU getter trap & clampUpgradeLevel(-0)
+  assert.equal(Object.is(clampUpgradeLevel(-0), 0), true);
+  assert.equal(Object.is(getUpgradeEffects({ engine: -0 }).levels.engine, 0), true);
+
+  let statsReads = 0;
+  const toctouTrap = {
+    id: 'trap_car',
+    get stats() {
+      return ++statsReads <= 5 ? { speed: 5, accel: 5, handling: 5 } : null;
+    },
+    physics: { ...CAR_BY_ID.apex_gt.physics },
+  };
+  const trapEff = getEffectiveCarStats(toctouTrap, {});
+  assert.equal(statsReads, 1);
+  assert.equal(trapEff.carId, 'trap_car');
+  assert.ok(Number.isFinite(trapEff.uiBars.total.speed));
+  assert.ok(Number.isFinite(trapEff.uiBars.total.accel));
+  assert.ok(Number.isFinite(trapEff.uiBars.total.handling));
+  assert.ok(Number.isFinite(trapEff.physics.maxSpeed));
+
+  // Regression: rollItemForRank handles Symbol() RNG returns without throwing TypeError
+  for (const totalRacers of [6, 1]) {
+    const symRolled = rollItemForRank(1, totalRacers, () => Symbol());
+    assert.ok(ITEM_IDS.includes(symRolled.id));
+  }
 });
 
 test('Suite 4 — Kit Integrity, DOM-Free Purity, External URL Check & main.ts Determinism', () => {

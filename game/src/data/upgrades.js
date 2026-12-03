@@ -55,7 +55,7 @@ export const UPGRADE_BY_ID = Object.freeze(
 export function clampUpgradeLevel(level) {
   if (!Number.isFinite(level)) return 0;
   const n = Math.floor(level);
-  if (n < 0) return 0;
+  if (n <= 0) return 0;
   if (n > MAX_UPGRADE_LEVEL) return MAX_UPGRADE_LEVEL;
   return n;
 }
@@ -91,29 +91,74 @@ export function getUpgradeEffects(upgrades = {}) {
   };
 }
 
+function snapshotCarDef(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const id = raw.id;
+  if (typeof id !== 'string') {
+    return null;
+  }
+  const rawStats = raw.stats;
+  if (rawStats === null || typeof rawStats !== 'object' || Array.isArray(rawStats)) {
+    return null;
+  }
+  const speed = rawStats.speed;
+  const accel = rawStats.accel;
+  const handling = rawStats.handling;
+  if (!Number.isFinite(speed) || !Number.isFinite(accel) || !Number.isFinite(handling)) {
+    return null;
+  }
+  const rawPhysics = raw.physics;
+  if (rawPhysics === null || typeof rawPhysics !== 'object' || Array.isArray(rawPhysics)) {
+    return null;
+  }
+  const maxSpeed = rawPhysics.maxSpeed;
+  const physAccel = rawPhysics.accel;
+  const brakeDecel = rawPhysics.brakeDecel;
+  const physHandling = rawPhysics.handling;
+  const lateralGrip = rawPhysics.lateralGrip;
+  const driftFactor = rawPhysics.driftFactor;
+  const driftBonus = rawPhysics.driftBonus;
+  const offroadResist = rawPhysics.offroadResist;
+  const mass = rawPhysics.mass;
+  const nitroEfficiency = rawPhysics.nitroEfficiency;
+  if (
+    !Number.isFinite(maxSpeed) ||
+    !Number.isFinite(physAccel) ||
+    !Number.isFinite(brakeDecel) ||
+    !Number.isFinite(physHandling) ||
+    !Number.isFinite(lateralGrip) ||
+    !Number.isFinite(driftFactor) ||
+    !Number.isFinite(driftBonus) ||
+    !Number.isFinite(offroadResist) ||
+    !Number.isFinite(mass) ||
+    !Number.isFinite(nitroEfficiency)
+  ) {
+    return null;
+  }
+  return {
+    id,
+    stats: { speed, accel, handling },
+    physics: {
+      maxSpeed,
+      accel: physAccel,
+      brakeDecel,
+      handling: physHandling,
+      lateralGrip,
+      driftFactor,
+      driftBonus,
+      offroadResist,
+      mass,
+      nitroEfficiency,
+    },
+  };
+}
+
 export function getEffectiveCarStats(carOrId, upgrades = {}) {
-  const isCarDef =
-    carOrId !== null &&
-    typeof carOrId === 'object' &&
-    typeof carOrId.id === 'string' &&
-    carOrId.stats !== null &&
-    typeof carOrId.stats === 'object' &&
-    Number.isFinite(carOrId.stats.speed) &&
-    Number.isFinite(carOrId.stats.accel) &&
-    Number.isFinite(carOrId.stats.handling) &&
-    carOrId.physics !== null &&
-    typeof carOrId.physics === 'object' &&
-    Number.isFinite(carOrId.physics.maxSpeed) &&
-    Number.isFinite(carOrId.physics.accel) &&
-    Number.isFinite(carOrId.physics.brakeDecel) &&
-    Number.isFinite(carOrId.physics.handling) &&
-    Number.isFinite(carOrId.physics.lateralGrip) &&
-    Number.isFinite(carOrId.physics.driftFactor) &&
-    Number.isFinite(carOrId.physics.driftBonus) &&
-    Number.isFinite(carOrId.physics.offroadResist) &&
-    Number.isFinite(carOrId.physics.mass) &&
-    Number.isFinite(carOrId.physics.nitroEfficiency);
-  const car = typeof carOrId === 'string' ? getCarDef(carOrId) : (isCarDef ? carOrId : getCarDef());
+  const car = typeof carOrId === 'string'
+    ? getCarDef(carOrId)
+    : (snapshotCarDef(carOrId) ?? getCarDef());
   const effects = getUpgradeEffects(upgrades);
 
   const base = { ...car.stats };

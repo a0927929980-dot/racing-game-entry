@@ -1,4 +1,16 @@
-export const TRACKS = Object.freeze([
+function deepFreeze(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object' || seen.has(value)) {
+    return value;
+  }
+  seen.add(value);
+  const keys = Object.getOwnPropertyNames(value);
+  for (let i = 0; i < keys.length; i++) {
+    deepFreeze(value[keys[i]], seen);
+  }
+  return Object.freeze(value);
+}
+
+export const TRACKS = deepFreeze([
   Object.freeze({
     id: 'night_city',
     name: '城市夜赛',
@@ -164,7 +176,7 @@ export const TRACKS = Object.freeze([
   }),
 ]);
 
-export const TRACKS_BY_ID = Object.freeze(
+export const TRACKS_BY_ID = deepFreeze(
   Object.assign(Object.create(null), Object.fromEntries(TRACKS.map((track) => [track.id, track]))),
 );
 

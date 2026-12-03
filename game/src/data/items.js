@@ -165,7 +165,16 @@ export function getItemDef(itemId) {
 
 export function rollItemForRank(rank, totalRacers, rngFloatFn) {
   const rand = typeof rngFloatFn === 'function' ? rngFloatFn : () => 0;
-  const u = Math.min(0.999999999, Math.max(0, Number(rand()) || 0));
+  const raw = rand();
+  let num = 0;
+  if (typeof raw !== 'symbol') {
+    try {
+      num = Number(raw);
+    } catch {
+      num = 0;
+    }
+  }
+  const u = Math.min(0.999999999, Math.max(0, num || 0));
 
   if (!Number.isFinite(totalRacers) || totalRacers <= 1) {
     const idx = Math.floor(u * ITEMS.length);
