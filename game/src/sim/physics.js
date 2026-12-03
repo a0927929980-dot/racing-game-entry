@@ -12,9 +12,89 @@ const MINI_TURBO_KICK = Object.freeze([45, 75, 110]);
 const MINI_TURBO_SPEED_MULT = Object.freeze([1.0, 1.12, 1.20, 1.28]);
 const MINI_TURBO_ACCEL_MULT = Object.freeze([1.0, 1.20, 1.32, 1.45]);
 const VALID_WEATHERS = new Set(['sunny', 'rain', 'night']);
+const MAX_COLLISION_VEL = 1e6;
 
 function finiteOr(v, fallback = 0) {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function normalizeS(s, totalLength) {
+  let ws = ((s % totalLength) + totalLength) % totalLength;
+  if (ws === 0) ws = 0;
+  return ws;
+}
+
+function circularDs(s1, s2, totalLength) {
+  const diff = Math.abs(normalizeS(s1 - s2, totalLength));
+  return Math.min(diff, totalLength - diff);
+}
+
+function projectLocalAroundS(trackModel, x, y, centerS, halfWindow) {
+  const totalLength = trackModel?.totalLength;
+  if (!Number.isFinite(totalLength) || totalLength <= 0 || typeof trackModel.sampleAtS !== 'function') {
+    return null;
+  }
+  const span = Math.min(halfWindow, totalLength * 0.4);
+  const steps = Math.max(16, Math.ceil((span * 2) / 10));
+  const stepS = (span * 2) / steps;
+
+  let bestS = normalizeS(centerS, totalLength);
+  let bestDistSq = Infinity;
+  for (let i = 0; i <= steps; i++) {
+    const sCand = normalizeS(centerS - span + i * stepS, totalLength);
+    const pt = trackModel.sampleAtS(sCand, 0);
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    const dx = x - pt.x;
+    const dy = y - pt.y;
+    const dSq = dx * dx + dy * dy;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestS = sCand;
+    }
+  }
+
+  let s = bestS;
+  let sCand = bestS;
+  let d = 0;
+  let tangentAngle = 0;
+  let bestAbsDotT = Infinity;
+  const maxStep = Number.isFinite(trackModel.ds) && trackModel.ds > 0 ? trackModel.ds : 25;
+  for (let iter = 0; iter < 16; iter++) {
+    const c = trackModel.sampleAtS(sCand, 0);
+    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) break;
+    const dx = x - c.x;
+    const dy = y - c.y;
+    const dCand = dx * c.nx + dy * c.ny;
+    const dotT = dx * c.tx + dy * c.ty;
+    const absDotT = Math.abs(dotT);
+    if (absDotT > bestAbsDotT) break;
+    bestAbsDotT = absDotT;
+    s = sCand;
+    d = dCand;
+    tangentAngle = Number.isFinite(c.angle) ? c.angle : tangentAngle;
+    if (absDotT < 1e-4) break;
+    const denom = Math.max(0.1, 1 - (Number.isFinite(c.curvature) ? c.curvature : 0) * dCand);
+    const step = clamp(dotT / denom, -maxStep, maxStep);
+    sCand = normalizeS(sCand + step, totalLength);
+  }
+
+  const width = Number.isFinite(trackModel.width) && trackModel.width > 0 ? trackModel.width : 150;
+  const curbWidth = Number.isFinite(trackModel.curbWidth) && trackModel.curbWidth >= 0 ? trackModel.curbWidth : 14;
+  const halfW = width * 0.5;
+  const absD = Math.abs(d);
+  const lutCount = Array.isArray(trackModel.points) ? trackModel.points.length : 0;
+  const ds = Number.isFinite(trackModel.ds) && trackModel.ds > 0 ? trackModel.ds : 0;
+  const idx = lutCount > 0 && ds > 0 ? Math.floor(s / ds) % lutCount : 0;
+
+  return {
+    s,
+    d,
+    idx,
+    tangentAngle,
+    onTrack: absD <= halfW,
+    onCurb: absD > halfW && absD <= halfW + curbWidth,
+    offTrack: absD > halfW + curbWidth,
+  };
 }
 
 function sanitizeAxis(v, min, max) {
@@ -187,9 +267,33 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
 
   // Pre-step track surface & puddle detection.
   const hasTrack = trackModel !== null && typeof trackModel === 'object' && typeof trackModel.project === 'function';
+  const trackWidth = hasTrack && Number.isFinite(trackModel.width) && trackModel.width > 0 ? trackModel.width : 150;
+  const curbWidth = hasTrack && Number.isFinite(trackModel.curbWidth) && trackModel.curbWidth >= 0 ? trackModel.curbWidth : 14;
+  const barrierAbsD = trackWidth * 0.5 + curbWidth + 6;
+  const trackTotalLen = hasTrack && Number.isFinite(trackModel.totalLength) && trackModel.totalLength > 0 ? trackModel.totalLength : 0;
+
   let proj = null;
   if (hasTrack) {
+    const prevS = carState.s;
     proj = trackModel.project(carState.x, carState.y, carState.trackIdx);
+    if (
+      proj &&
+      Number.isFinite(proj.s) &&
+      trackTotalLen > 0 &&
+      typeof trackModel.sampleAtS === 'function' &&
+      circularDs(proj.s, prevS, trackTotalLen) > 200
+    ) {
+      const prevPt = trackModel.sampleAtS(prevS, 0);
+      if (prevPt && Number.isFinite(prevPt.x) && Number.isFinite(prevPt.y)) {
+        const distToPrevS = Math.hypot(carState.x - prevPt.x, carState.y - prevPt.y);
+        if (distToPrevS <= barrierAbsD + 40) {
+          const localPre = projectLocalAroundS(trackModel, carState.x, carState.y, prevS, 200);
+          if (localPre && Number.isFinite(localPre.s) && Number.isFinite(localPre.d)) {
+            proj = localPre;
+          }
+        }
+      }
+    }
     if (proj && Number.isFinite(proj.s) && Number.isFinite(proj.d)) {
       carState.s = proj.s;
       carState.d = proj.d;
@@ -434,17 +538,30 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
 
   // Post-step track projection & outer barrier constraint.
   if (hasTrack && typeof trackModel.sampleAtS === 'function') {
-    const postProj = trackModel.project(carState.x, carState.y, carState.trackIdx);
+    const preStepS = carState.s;
+    let postProj = trackModel.project(carState.x, carState.y, carState.trackIdx);
     if (postProj && Number.isFinite(postProj.s) && Number.isFinite(postProj.d)) {
+      if (trackTotalLen > 0) {
+        const maxStepDs = Math.max(150, (Math.hypot(carState.vx, carState.vy) + 250) * safeDt * 2.5);
+        if (circularDs(postProj.s, preStepS, trackTotalLen) > maxStepDs) {
+          const localPost = projectLocalAroundS(
+            trackModel,
+            carState.x,
+            carState.y,
+            preStepS,
+            Math.max(200, maxStepDs * 1.5),
+          );
+          if (localPost && Number.isFinite(localPost.s) && Number.isFinite(localPost.d)) {
+            postProj = localPost;
+          }
+        }
+      }
+
       carState.s = postProj.s;
       carState.d = postProj.d;
       if (Number.isInteger(postProj.idx) && postProj.idx >= 0) {
         carState.trackIdx = postProj.idx;
       }
-
-      const trackWidth = Number.isFinite(trackModel.width) && trackModel.width > 0 ? trackModel.width : 150;
-      const curbWidth = Number.isFinite(trackModel.curbWidth) && trackModel.curbWidth >= 0 ? trackModel.curbWidth : 14;
-      const barrierAbsD = trackWidth * 0.5 + curbWidth + 6;
 
       if (Math.abs(carState.d) > barrierAbsD) {
         const side = carState.d >= 0 ? 1 : -1;
@@ -484,68 +601,83 @@ export function stepCarPhysics(carState, input, trackModel, weather, upgrades, d
 export function resolveCarCollisions(racers) {
   if (!Array.isArray(racers) || racers.length < 2) return;
 
+  const active = [];
+  for (let i = 0; i < racers.length; i++) {
+    const c = racers[i];
+    if (c === null || typeof c !== 'object') continue;
+    if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+    if (Number.isFinite(c.phantomTimer) && c.phantomTimer > 0) continue;
+    c.vx = clamp(finiteOr(c.vx, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+    c.vy = clamp(finiteOr(c.vy, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+    c.speed = Math.hypot(c.vx, c.vy);
+    active.push(c);
+  }
+  if (active.length < 2) return;
+
   const minDist = CAR_RADIUS * 2;
   const minDistSq = minDist * minDist;
   const restitution = 0.45;
+  const maxPasses = 64;
 
-  for (let i = 0; i < racers.length - 1; i++) {
-    const a = racers[i];
-    if (a === null || typeof a !== 'object') continue;
-    if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
-    if (Number.isFinite(a.phantomTimer) && a.phantomTimer > 0) continue;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let anyOverlap = false;
 
-    for (let j = i + 1; j < racers.length; j++) {
-      const b = racers[j];
-      if (b === null || typeof b !== 'object') continue;
-      if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
-      if (Number.isFinite(b.phantomTimer) && b.phantomTimer > 0) continue;
+    for (let i = 0; i < active.length - 1; i++) {
+      const a = active[i];
+      for (let j = i + 1; j < active.length; j++) {
+        const b = active[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const distSq = dx * dx + dy * dy;
+        if (!Number.isFinite(distSq) || distSq >= minDistSq) continue;
 
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const distSq = dx * dx + dy * dy;
-      if (distSq >= minDistSq) continue;
+        anyOverlap = true;
+        let nx;
+        let ny;
+        let dist;
+        if (distSq < 1e-8) {
+          const fallbackAngle = (Number.isFinite(a.angle) ? a.angle : 0) + (i * 2.3999632 + j * 1.0471975);
+          nx = Math.cos(fallbackAngle);
+          ny = Math.sin(fallbackAngle);
+          dist = 0;
+        } else {
+          dist = Math.sqrt(distSq);
+          nx = dx / dist;
+          ny = dy / dist;
+        }
 
-      let nx;
-      let ny;
-      let dist;
-      if (distSq < 1e-8) {
-        const fallbackAngle = (Number.isFinite(a.angle) ? a.angle : 0) + Math.PI * 0.5;
-        nx = Math.cos(fallbackAngle);
-        ny = Math.sin(fallbackAngle);
-        dist = 0;
-      } else {
-        dist = Math.sqrt(distSq);
-        nx = dx / dist;
-        ny = dy / dist;
-      }
+        const overlap = minDist - dist;
+        const massA = getCarDef(a.carDefId).physics.mass;
+        const massB = getCarDef(b.carDefId).physics.mass;
+        const invMassA = 1 / massA;
+        const invMassB = 1 / massB;
+        const invSum = invMassA + invMassB;
 
-      const overlap = minDist - dist;
-      const massA = getCarDef(a.carDefId).physics.mass;
-      const massB = getCarDef(b.carDefId).physics.mass;
-      const invMassA = 1 / massA;
-      const invMassB = 1 / massB;
-      const invSum = invMassA + invMassB;
+        a.x -= nx * overlap * (invMassA / invSum);
+        a.y -= ny * overlap * (invMassA / invSum);
+        b.x += nx * overlap * (invMassB / invSum);
+        b.y += ny * overlap * (invMassB / invSum);
 
-      a.x -= nx * overlap * (invMassA / invSum);
-      a.y -= ny * overlap * (invMassA / invSum);
-      b.x += nx * overlap * (invMassB / invSum);
-      b.y += ny * overlap * (invMassB / invSum);
+        const avx = clamp(finiteOr(a.vx, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+        const avy = clamp(finiteOr(a.vy, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+        const bvx = clamp(finiteOr(b.vx, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+        const bvy = clamp(finiteOr(b.vy, 0), -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+        const relVn = (bvx - avx) * nx + (bvy - avy) * ny;
 
-      const avx = finiteOr(a.vx, 0);
-      const avy = finiteOr(a.vy, 0);
-      const bvx = finiteOr(b.vx, 0);
-      const bvy = finiteOr(b.vy, 0);
-      const relVn = (bvx - avx) * nx + (bvy - avy) * ny;
-
-      if (relVn < 0) {
-        const impulse = (-(1 + restitution) * relVn) / invSum;
-        a.vx = avx - impulse * invMassA * nx;
-        a.vy = avy - impulse * invMassA * ny;
-        b.vx = bvx + impulse * invMassB * nx;
-        b.vy = bvy + impulse * invMassB * ny;
-        a.speed = Math.hypot(a.vx, a.vy);
-        b.speed = Math.hypot(b.vx, b.vy);
+        if (Number.isFinite(relVn) && relVn < 0) {
+          const impulse = (-(1 + restitution) * relVn) / invSum;
+          if (Number.isFinite(impulse)) {
+            a.vx = clamp(avx - impulse * invMassA * nx, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+            a.vy = clamp(avy - impulse * invMassA * ny, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+            b.vx = clamp(bvx + impulse * invMassB * nx, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+            b.vy = clamp(bvy + impulse * invMassB * ny, -MAX_COLLISION_VEL, MAX_COLLISION_VEL);
+            a.speed = Math.hypot(a.vx, a.vy);
+            b.speed = Math.hypot(b.vx, b.vy);
+          }
+        }
       }
     }
+
+    if (!anyOverlap) break;
   }
 }

@@ -87,6 +87,18 @@ export function stepLapTracking(racers, trackModel, elapsedMs, totalLaps = 3, gh
   const halfLen = totalLength * 0.5;
 
   let ghostCandidate = null;
+  let firstValidRacer = null;
+  for (let i = 0; i < racers.length; i++) {
+    const r = racers[i];
+    if (r !== null && typeof r === 'object') {
+      if (!firstValidRacer) firstValidRacer = r;
+      if (r.isPlayer) {
+        ghostCandidate = r;
+        break;
+      }
+    }
+  }
+  if (!ghostCandidate) ghostCandidate = firstValidRacer;
   let ghostJustFinished = false;
 
   for (let i = 0; i < racers.length; i++) {
@@ -94,7 +106,6 @@ export function stepLapTracking(racers, trackModel, elapsedMs, totalLaps = 3, gh
     if (car === null || typeof car !== 'object') continue;
 
     sanitizeCarLapFields(car);
-    if (!ghostCandidate && car.isPlayer) ghostCandidate = car;
 
     if (!Number.isFinite(car.s)) continue;
     const ws = normalizeS(car.s, totalLength);
@@ -107,13 +118,15 @@ export function stepLapTracking(racers, trackModel, elapsedMs, totalLaps = 3, gh
       car.maxSector === 0 &&
       car.lapTimes.length === 0 &&
       !car.finished &&
-      (state.lastLap > 1 || state.lastLapCount > 0);
+      (state.lastLap > 1 || state.lastLapCount > 0 || rawElapsed < state.prevElapsedMs);
 
     if (!state || wasReset) {
+      const isPreStart = ws >= sector3Start && car.lap === 1 && car.maxSector === 0 && car.lapTimes.length === 0;
       state = {
         prevS: ws,
         prevElapsedMs: rawElapsed,
-        preStart: ws > sector3Start && car.lap === 1 && car.maxSector === 0 && car.lapTimes.length === 0,
+        preStart: isPreStart,
+        behindLaps: isPreStart ? 1 : 0,
         lastLap: car.lap,
         lastLapCount: car.lapTimes.length,
       };
@@ -134,57 +147,72 @@ export function stepLapTracking(racers, trackModel, elapsedMs, totalLaps = 3, gh
     }
 
     const forwardDist = (ws - state.prevS + totalLength) % totalLength;
+    const backwardDist = (state.prevS - ws + totalLength) % totalLength;
     const crossedFinishForward =
       state.prevS >= sector3Start && ws < halfLen && forwardDist > 0 && forwardDist < halfLen;
+    const crossedFinishBackward =
+      state.prevS < halfLen && ws >= sector3Start && backwardDist > 0 && backwardDist < halfLen;
 
-    if (state.preStart) {
+    if (crossedFinishBackward) {
+      state.behindLaps += 1;
+    } else if (state.preStart) {
       if (crossedFinishForward) {
-        state.preStart = false;
-        car.maxSector = sector === 1 ? 1 : 0;
-      }
-    } else if (crossedFinishForward && car.maxSector === 3) {
-      const distBefore = totalLength - state.prevS;
-      const stepDist = distBefore + ws;
-      const alpha =
-        stepDist > 1e-9 && safeElapsedMs > state.prevElapsedMs
-          ? clamp(distBefore / stepDist, 0, 1)
-          : 1;
-      const crossTimeMs = lerp(state.prevElapsedMs, safeElapsedMs, alpha);
-      const lapDurationMs = Math.max(0, crossTimeMs - car.lapStartTime);
-
-      car.lapTimes.push(lapDurationMs);
-      car.bestLapMs = Number.isFinite(car.bestLapMs)
-        ? Math.min(car.bestLapMs, lapDurationMs)
-        : lapDurationMs;
-      car.lapStartTime = crossTimeMs;
-
-      if (Number.isFinite(safeTotalLaps) && car.lapTimes.length >= safeTotalLaps) {
-        car.finished = true;
-        car.finishTimeMs = crossTimeMs;
-        car.lap = safeTotalLaps;
-        car.maxSector = 0;
-        car.totalProgress = safeTotalLaps * totalLength;
-        if (car === ghostCandidate || (!ghostCandidate && i === 0)) {
-          ghostJustFinished = true;
+        state.behindLaps = Math.max(0, state.behindLaps - 1);
+        if (state.behindLaps === 0) {
+          state.preStart = false;
+          car.maxSector = sector === 1 ? 1 : 0;
         }
-      } else {
-        car.lap += 1;
-        car.maxSector = sector === 1 ? 1 : 0;
       }
-    } else if (sector === car.maxSector + 1) {
+    } else if (crossedFinishForward) {
+      if (state.behindLaps > 0) {
+        state.behindLaps -= 1;
+      } else if (car.maxSector === 3) {
+        const distBefore = totalLength - state.prevS;
+        const stepDist = distBefore + ws;
+        const alpha =
+          stepDist > 1e-9 && safeElapsedMs > state.prevElapsedMs
+            ? clamp(distBefore / stepDist, 0, 1)
+            : 1;
+        const crossTimeMs = lerp(state.prevElapsedMs, safeElapsedMs, alpha);
+        const lapDurationMs = Math.max(0, crossTimeMs - car.lapStartTime);
+
+        car.lapTimes.push(lapDurationMs);
+        car.bestLapMs = Number.isFinite(car.bestLapMs)
+          ? Math.min(car.bestLapMs, lapDurationMs)
+          : lapDurationMs;
+        car.lapStartTime = crossTimeMs;
+
+        if (Number.isFinite(safeTotalLaps) && car.lapTimes.length >= safeTotalLaps) {
+          car.finished = true;
+          car.finishTimeMs = crossTimeMs;
+          car.lap = safeTotalLaps;
+          car.maxSector = 0;
+          car.totalProgress = safeTotalLaps * totalLength;
+          if (car === ghostCandidate) {
+            ghostJustFinished = true;
+          }
+        } else {
+          car.lap += 1;
+          car.maxSector = sector === 1 ? 1 : 0;
+        }
+      }
+    } else if (
+      state.behindLaps === 0 &&
+      sector === car.maxSector + 1 &&
+      forwardDist > 0 &&
+      forwardDist < halfLen
+    ) {
       car.maxSector = sector;
     }
 
     if (!car.finished) {
       let effectiveS = ws;
-      if (car.maxSector < 3) {
-        if (ws >= sector3Start) {
-          effectiveS = ws - totalLength;
-        } else {
-          const maxValidS = (car.maxSector + 1) * quarterLen - 1e-3;
-          if (effectiveS > maxValidS) {
-            effectiveS = maxValidS;
-          }
+      if (state.behindLaps > 0) {
+        effectiveS = ws - state.behindLaps * totalLength;
+      } else if (car.maxSector < 3) {
+        const maxValidS = (car.maxSector + 1) * quarterLen - 1e-3;
+        if (effectiveS > maxValidS) {
+          effectiveS = maxValidS;
         }
       }
       car.totalProgress = (car.lap - 1) * totalLength + effectiveS;
@@ -197,9 +225,8 @@ export function stepLapTracking(racers, trackModel, elapsedMs, totalLaps = 3, gh
   }
 
   if (ghostRecorder && typeof ghostRecorder.record === 'function') {
-    const target = ghostCandidate ?? racers.find((r) => r !== null && typeof r === 'object');
-    if (target && (!target.finished || ghostJustFinished)) {
-      ghostRecorder.record(target, rawElapsed);
+    if (ghostCandidate && (!ghostCandidate.finished || ghostJustFinished)) {
+      ghostRecorder.record(ghostCandidate, rawElapsed);
     }
   }
 
@@ -324,6 +351,10 @@ export function createGhostRecorder(options = {}) {
       frames[frames.length - 1] = frame;
     } else if (frames.length < maxFrames) {
       frames.push(frame);
+    } else if (car.finished) {
+      frames[frames.length - 1] = frame;
+    } else {
+      return false;
     }
     lastSampleTime = elapsedMs;
     return true;

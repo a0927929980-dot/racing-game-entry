@@ -280,13 +280,33 @@ export function computeAiInput(carState, racers, hazards, trackModel, rng, dt) {
   const rand =
     rng && typeof rng.next === 'function'
       ? () => {
-          const v = rng.next();
-          return typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, 0.999999) : 0.5;
+          try {
+            const v = rng.next();
+            return typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, 0.999999) : 0.5;
+          } catch {
+            return 0.5;
+          }
         }
       : () => 0.5;
 
   if (carState.finished) {
-    return { throttle: 0, brake: 0.45, steer: 0, drift: false, nitro: false, useItem: false };
+    const hasVx = Number.isFinite(carState.vx);
+    const hasVy = Number.isFinite(carState.vy);
+    const safeAngle = Number.isFinite(carState.angle) ? carState.angle : 0;
+    const vFwd =
+      hasVx && hasVy
+        ? carState.vx * Math.cos(safeAngle) + carState.vy * Math.sin(safeAngle)
+        : Number.isFinite(carState.speed)
+          ? carState.speed
+          : 0;
+    return {
+      throttle: 0,
+      brake: vFwd > 20 ? 0.45 : 0,
+      steer: 0,
+      drift: false,
+      nitro: false,
+      useItem: false,
+    };
   }
   if (Number.isFinite(carState.spinTimer) && carState.spinTimer > 0) {
     return { throttle: 0.25, brake: 0, steer: 0, drift: false, nitro: false, useItem: false };

@@ -618,3 +618,211 @@ test('Suite 4 — AI Personalities, Avoidance, Overtake, Off-Track Recovery & 8-
   const nanOut = computeAiInput(nanCar, [nanCar], null, track, null, 1 / 60);
   assert.equal(Number.isFinite(nanOut.throttle) && Number.isFinite(nanOut.brake) && Number.isFinite(nanOut.steer), true);
 });
+
+test('Suite 5 — Iteration 2 Regression Guards (Cross-Leg Barriers, Cluster Collisions, Lap Anti-Cheat & Post-Finish AI)', () => {
+  const dt = 1 / 60;
+  function circDs(a, b, L) {
+    const d = Math.abs((((a - b) % L) + L) % L);
+    return Math.min(d, L - d);
+  }
+
+  // 5.1 rainy_mountain outer barrier sweep at s=3342.6, s=5713.9, and 24-point grid (0 cross-leg jumps & shortcut blocked)
+  const mt = createTrackModel(getTrackDef('rainy_mountain'));
+  const halfOuterMt = mt.width * 0.5 + mt.curbWidth;
+  for (const s0 of [3342.6, 5713.9]) {
+    for (const deg of [45, 60, 85]) {
+      for (const spd of [350, 495, 850]) {
+        const pt = mt.sampleAtS(s0, -(halfOuterMt - 10));
+        const car = createCarState({
+          id: `mt_${s0}_${deg}_${spd}`,
+          carDefId: 'apex_gt',
+          x: pt.x,
+          y: pt.y,
+          angle: pt.angle - (deg * Math.PI) / 180,
+          s: s0,
+          d: -(halfOuterMt - 10),
+        });
+        car.vx = Math.cos(car.angle) * spd;
+        car.vy = Math.sin(car.angle) * spd;
+        car.speed = spd;
+        const expectedSector = getSectorIndex(s0, mt.totalLength);
+        car.maxSector = expectedSector;
+        stepLapTracking([car], mt, 1000, 3);
+
+        let prevS = car.s;
+        for (let tick = 0; tick < 8; tick++) {
+          stepCarPhysics(car, { throttle: 1, brake: 0, steer: 0, drift: false, nitro: false }, mt, 'rain', DEFAULT_UPGRADES, dt);
+          stepLapTracking([car], mt, 1000 + (tick + 1) * 16.67, 3);
+          assert.ok(Math.abs(car.d) <= halfOuterMt + 6 + 1e-6, `Exceeded outer barrier: d=${car.d}`);
+          assert.ok(circDs(car.s, prevS, mt.totalLength) < 150, `Cross-leg jump at s0=${s0}: ${prevS} -> ${car.s}`);
+          prevS = car.s;
+        }
+        assert.equal(car.maxSector, expectedSector);
+      }
+    }
+  }
+
+  for (const tDef of TRACKS) {
+    const tm = createTrackModel(tDef);
+    const halfOuter = tm.width * 0.5 + tm.curbWidth;
+    for (let i = 0; i < 24; i++) {
+      const s0 = (i / 24) * tm.totalLength;
+      for (const side of [-1, 1]) {
+        const pt = tm.sampleAtS(s0, side * (halfOuter - 8));
+        const car = createCarState({
+          id: `sweep_${tDef.id}_${i}_${side}`,
+          x: pt.x,
+          y: pt.y,
+          angle: pt.angle + side * (Math.PI / 3),
+          s: s0,
+          d: side * (halfOuter - 8),
+        });
+        car.vx = Math.cos(car.angle) * 650;
+        car.vy = Math.sin(car.angle) * 650;
+        car.speed = 650;
+        let prevS = car.s;
+        for (let tick = 0; tick < 6; tick++) {
+          stepCarPhysics(car, { throttle: 1, brake: 0, steer: 0, drift: false, nitro: false }, tm, 'rain', DEFAULT_UPGRADES, dt);
+          assert.ok(circDs(car.s, prevS, tm.totalLength) < 150, `Cross-leg jump on ${tDef.id} at s0=${s0}`);
+          prevS = car.s;
+        }
+      }
+    }
+  }
+
+  // 5.2 resolveCarCollisions: 6 coincident cars + 6 staggered cars (0/15 overlaps) & ±1e308 / non-finite sanitization
+  const coincident = Array.from({ length: 6 }, (_, i) => createCarState({ id: `coin_${i}`, x: 400, y: 400 }));
+  resolveCarCollisions(coincident);
+  for (let i = 0; i < coincident.length; i++) {
+    for (let j = i + 1; j < coincident.length; j++) {
+      const dist = Math.hypot(coincident[j].x - coincident[i].x, coincident[j].y - coincident[i].y);
+      assert.ok(dist >= CAR_RADIUS * 2 - 1e-3, `Coincident pair (${i},${j}) overlapped: dist=${dist}`);
+    }
+  }
+
+  const staggered = Array.from({ length: 6 }, (_, i) =>
+    createCarState({ id: `stag_${i}`, x: 400 + (i % 3) * 4, y: 400 + Math.floor(i / 3) * 4 }),
+  );
+  resolveCarCollisions(staggered);
+  for (let i = 0; i < staggered.length; i++) {
+    for (let j = i + 1; j < staggered.length; j++) {
+      const dist = Math.hypot(staggered[j].x - staggered[i].x, staggered[j].y - staggered[i].y);
+      assert.ok(dist >= CAR_RADIUS * 2 - 1e-3, `Staggered pair (${i},${j}) overlapped: dist=${dist}`);
+    }
+  }
+
+  const hugeA = createCarState({ id: 'huge_a', x: 100, y: 100 });
+  const hugeB = createCarState({ id: 'huge_b', x: 110, y: 100 });
+  hugeA.vx = 1e308;
+  hugeB.vx = -1e308;
+  hugeB.vy = Symbol('bad');
+  resolveCarCollisions([hugeA, hugeB]);
+  assertFiniteCarState(hugeA);
+  assertFiniteCarState(hugeB);
+
+  const apartA = createCarState({ id: 'apart_a', x: 100, y: 100 });
+  const apartB = createCarState({ id: 'apart_b', x: 110, y: 100 });
+  apartA.vx = -50;
+  apartB.vx = 50; // relVn >= 0
+  apartB.vy = NaN;
+  resolveCarCollisions([apartA, apartB]);
+  assertFiniteCarState(apartB);
+
+  // 5.3 lapTracker: 0->1->2->0->3->0 backward bypass, maxSector=3 reverse continuity, Lap 1 reset, ghost maxFrames & pre-scan
+  const nc = createTrackModel(getTrackDef('night_city'));
+  const L = nc.totalLength;
+
+  const backBypass = createCarState({ id: 'back_bypass', s: 0.02 * L });
+  stepLapTracking([backBypass], nc, 0, 3);
+  for (const [idx, frac] of [0.26, 0.51, 0.20, 0.02, 0.98, 0.02].entries()) {
+    backBypass.s = L * frac;
+    stepLapTracking([backBypass], nc, (idx + 1) * 1000, 3);
+  }
+  assert.equal(backBypass.lap, 1);
+  assert.equal(backBypass.lapTimes.length, 0);
+  assert.equal(backBypass.maxSector, 2);
+
+  const revMax3 = createCarState({ id: 'rev_max3', s: 0.05 * L });
+  revMax3.maxSector = 3;
+  stepLapTracking([revMax3], nc, 0, 3);
+  assert.ok(Math.abs(revMax3.totalProgress - 0.05 * L) < 1e-6);
+  revMax3.s = L - 10;
+  stepLapTracking([revMax3], nc, 100, 3);
+  assert.ok(Math.abs(revMax3.totalProgress - (-10)) < 1e-6, `Expected continuous -10, got ${revMax3.totalProgress}`);
+
+  const resetCar = createCarState({ id: 'reset_lap1', s: 10 });
+  stepLapTracking([resetCar], nc, 0, 3);
+  resetCar.s = 0.26 * L;
+  stepLapTracking([resetCar], nc, 3000, 3);
+  resetCar.s = 0.51 * L;
+  stepLapTracking([resetCar], nc, 6000, 3);
+  // In-place reset back to Lap 1 grid with elapsedMs dropping 6000 -> 16
+  resetCar.lap = 1;
+  resetCar.maxSector = 0;
+  resetCar.lapTimes = [];
+  resetCar.lapStartTime = 0;
+  resetCar.s = L - 40;
+  stepLapTracking([resetCar], nc, 16, 3);
+  assert.ok(resetCar.totalProgress < 0);
+  for (const [t, s] of [[500, 20], [1500, 0.26 * L], [2500, 0.51 * L], [3500, 0.76 * L], [4000, 20]]) {
+    resetCar.s = s;
+    stepLapTracking([resetCar], nc, t, 3);
+  }
+  assert.equal(resetCar.lap, 2);
+  assert.ok(resetCar.lapTimes[0] <= 4000, `Stale prevElapsedMs leaked into lapTimes[0]: ${resetCar.lapTimes[0]}`);
+
+  const ghostMax = createGhostRecorder({ sampleIntervalMs: 10, maxFrames: 3 });
+  const gc = createCarState({ id: 'gc_max', x: 1, y: 1 });
+  assert.equal(ghostMax.record(gc, 0), true);
+  gc.x = 2;
+  assert.equal(ghostMax.record(gc, 20), true);
+  gc.x = 3;
+  assert.equal(ghostMax.record(gc, 40), true);
+  gc.x = 4;
+  assert.equal(ghostMax.record(gc, 60), false);
+  gc.x = 999;
+  gc.finished = true;
+  assert.equal(ghostMax.record(gc, 60), true);
+  assert.equal(ghostMax.getFrames().length, 3);
+  assert.equal(ghostMax.getFrames()[2].x, 999);
+
+  // 5.4 Post-finish AI never enters reverse gear (vFwd >= -1) & throwing rng.next() safety
+  const desert = createTrackModel(getTrackDef('desert_offroad'));
+  const rng = createRng(42);
+  const racers = CARS.map((cd, i) => {
+    const gs = desert.totalLength - 45 - i * 52;
+    const gd = i % 2 === 0 ? -24 : 24;
+    const pt = desert.sampleAtS(gs, gd);
+    const c = createCarState({ id: `post_${i}`, carDefId: cd.id, x: pt.x, y: pt.y, angle: pt.angle, s: gs, d: gd, gridIndex: i, weather: 'sunny' });
+    c.aiTier = i % AI_PERSONALITIES.length;
+    return c;
+  });
+  let minPostFinishVFwd = Infinity;
+  for (let tick = 0; tick < 120 * 60; tick++) {
+    for (let i = 0; i < racers.length; i++) {
+      const c = racers[i];
+      const inp = computeAiInput(c, racers, null, desert, rng, dt);
+      stepCarPhysics(c, inp, desert, 'sunny', { engine: 5, turbo: 5, tires: 5, nitro: 5 }, dt);
+      if (c.finished) {
+        const vFwd = c.vx * Math.cos(c.angle) + c.vy * Math.sin(c.angle);
+        if (vFwd < minPostFinishVFwd) minPostFinishVFwd = vFwd;
+        assert.ok(vFwd >= -1, `Finished AI car ${c.id} entered reverse: vFwd=${vFwd}`);
+      }
+    }
+    resolveCarCollisions(racers);
+    stepLapTracking(racers, desert, (tick + 1) * (dt * 1000), 3);
+    if (racers.every((c) => c.finished)) break;
+  }
+  assert.ok(minPostFinishVFwd >= -1, `Expected minPostFinishVFwd >= -1, got ${minPostFinishVFwd}`);
+
+  const ptThrow = nc.sampleAtS(100, 0);
+  const throwCar = createCarState({ id: 'rng_throw', x: ptThrow.x, y: ptThrow.y, angle: ptThrow.angle, s: 100 });
+  throwCar.speed = 300;
+  throwCar.activeItem = 'banana';
+  const badRng = { next: () => { throw new Error('rng exploded'); } };
+  assert.doesNotThrow(() => {
+    for (let i = 0; i < 500; i++) {
+      computeAiInput(throwCar, [throwCar], null, nc, badRng, 0.02);
+    }
+  });
+});
